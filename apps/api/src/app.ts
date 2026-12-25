@@ -6,6 +6,7 @@ import { env } from './config/env.js';
 import { healthRouter } from './routes/health.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { projectsRouter } from './routes/projects.routes.js';
+import { assetsRouter } from './routes/assets.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
 export function createApp(): express.Express {
@@ -31,6 +32,7 @@ export function createApp(): express.Express {
   app.use('/api/v1/health', healthRouter);
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/projects', projectsRouter);
+  app.use('/api/v1/assets', assetsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -1,25 +1,95 @@
 import dotenv from 'dotenv';
-import { QueueName, type QueueNameType } from '@cutcraft/shared';
+import mongoose from 'mongoose';
+import { Redis } from 'ioredis';
+import { Queue, Worker } from 'bullmq';
+import { QueueName } from '@cutcraft/shared';
+import { createMediaIngestionProcessor } from './processors/mediaIngestion.js';
+import { processProxyGeneration } from './processors/proxyGeneration.js';
+import { closeEventPublisher } from './lib/events.js';
 
 dotenv.config({ path: '../../.env' });
 dotenv.config();
 
-const REGISTERED_QUEUES: QueueNameType[] = [
-  QueueName.MEDIA_INGESTION,
-  QueueName.PROXY_GENERATION,
-  QueueName.TRANSCRIPTION,
-  QueueName.SCENE_ANALYSIS,
-  QueueName.AI_ANALYSIS,
-  QueueName.VIDEO_RENDERING,
-];
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/cutcraft_ai';
+const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
+const INGEST_CONCURRENCY = Number(process.env.INGEST_CONCURRENCY || 2);
+const PROXY_CONCURRENCY = Number(process.env.PROXY_CONCURRENCY || 1);
 
-console.log(
-  JSON.stringify({
-    ts: new Date().toISOString(),
-    level: 'info',
-    service: 'cutcraft-worker',
-    msg: 'Worker scaffold initialized. Phase 2+ will attach BullMQ processors.',
-    queues: REGISTERED_QUEUES,
-    redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',
-  }),
-);
+function log(level: 'info' | 'warn' | 'error', msg: string, meta?: Record<string, unknown>) {
+  console.log(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level,
+      service: 'cutcraft-worker',
+      msg,
+      ...(meta ?? {}),
+    }),
+  );
+}
+
+async function bootstrap() {
+  await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+  log('info', 'Worker connected to MongoDB');
+
+  const connection = new Redis(REDIS_URL, { maxRetriesPerRequest: null });
+  connection.on('error', (err) => log('warn', 'Redis error', { error: err.message }));
+
+  const proxyQueue = new Queue(QueueName.PROXY_GENERATION, {
+    connection,
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 5000 },
+      removeOnComplete: 200,
+      removeOnFail: 500,
+    },
+  });
+
+  const ingestionWorker = new Worker(
+    QueueName.MEDIA_INGESTION,
+    createMediaIngestionProcessor(proxyQueue),
+    { connection, concurrency: INGEST_CONCURRENCY },
+  );
+
+  const proxyWorker = new Worker(
+    QueueName.PROXY_GENERATION,
+    processProxyGeneration,
+    { connection, concurrency: PROXY_CONCURRENCY },
+  );
+
+  ingestionWorker.on('completed', (job) => log('info', 'MEDIA_INGESTION completed', { jobId: job.id }));
+  ingestionWorker.on('failed', (job, err) =>
+    log('error', 'MEDIA_INGESTION failed', { jobId: job?.id, error: err.message }),
+  );
+
+  proxyWorker.on('completed', (job) => log('info', 'PROXY_GENERATION completed', { jobId: job.id }));
+  proxyWorker.on('failed', (job, err) =>
+    log('error', 'PROXY_GENERATION failed', { jobId: job?.id, error: err.message }),
+  );
+
+  log('info', 'BullMQ media workers started', {
+    queues: [QueueName.MEDIA_INGESTION, QueueName.PROXY_GENERATION],
+    ingestConcurrency: INGEST_CONCURRENCY,
+    proxyConcurrency: PROXY_CONCURRENCY,
+  });
+
+  const shutdown = async () => {
+    log('info', 'Shutting down workers');
+    await Promise.all([
+      ingestionWorker.close(),
+      proxyWorker.close(),
+      proxyQueue.close(),
+      closeEventPublisher(),
+      connection.quit().catch(() => undefined),
+      mongoose.disconnect(),
+    ]);
+    process.exit(0);
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+bootstrap().catch((err) => {
+  log('error', 'Worker bootstrap failed', { error: err instanceof Error ? err.message : String(err) });
+  process.exit(1);
+});

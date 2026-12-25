@@ -13,7 +13,7 @@
     "dev:api": "npm run dev --workspace=@cutcraft/api",
     "dev:worker": "npm run dev --workspace=@cutcraft/worker",
     "build": "npm run build --workspace=@cutcraft/shared && npm run build --workspace=@cutcraft/timeline-engine && npm run build --workspace=@cutcraft/api && npm run build --workspace=@cutcraft/worker && npm run build --workspace=@cutcraft/web",
-    "test": "npm run test --workspace=@cutcraft/timeline-engine && npm run test --workspace=@cutcraft/api",
+    "test": "npm run test --workspace=@cutcraft/timeline-engine && npm run test --workspace=@cutcraft/api && npm run test --workspace=@cutcraft/worker",
     "typecheck": "npm run typecheck --workspace=@cutcraft/shared && npm run typecheck --workspace=@cutcraft/timeline-engine && npm run typecheck --workspace=@cutcraft/api && npm run typecheck --workspace=@cutcraft/worker && npm run typecheck --workspace=@cutcraft/web",
     "infra:up": "docker compose up -d mongo redis minio",
     "infra:down": "docker compose down"

@@ -1,10 +1,26 @@
 import type { Server as HttpServer } from 'node:http';
 import { Server as SocketIOServer } from 'socket.io';
-import { SocketEvents } from '@cutcraft/shared';
+import { Redis } from 'ioredis';
+import {
+  REDIS_ASSET_EVENTS_CHANNEL,
+  SocketEvents,
+  type AssetRealtimeEventPayload,
+} from '@cutcraft/shared';
 import { env } from './config/env.js';
 import { verifyToken } from './middleware/auth.js';
 import { ProjectModel } from './models/index.js';
 import { logger } from './lib/logger.js';
+
+let ioInstance: SocketIOServer | null = null;
+let subscriberClient: Redis | null = null;
+
+export function emitAssetEvent(payload: AssetRealtimeEventPayload): void {
+  if (!ioInstance) return;
+  ioInstance.to(`user:${payload.ownerId}`).emit(payload.event, payload);
+  if (payload.projectId) {
+    ioInstance.to(`project:${payload.projectId}`).emit(payload.event, payload);
+  }
+}
 
 export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
@@ -13,6 +29,7 @@ export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
       credentials: true,
     },
   });
+  ioInstance = io;
 
   io.use((socket, next) => {
     const token =
@@ -32,7 +49,11 @@ export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
   });
 
   io.on('connection', (socket) => {
-    logger.debug('Socket connected', { socketId: socket.id, userId: socket.data.user?.userId });
+    const userId = socket.data.user?.userId as string | undefined;
+    if (userId) {
+      void socket.join(`user:${userId}`);
+    }
+    logger.debug('Socket connected', { socketId: socket.id, userId });
 
     socket.on(SocketEvents.JOIN_PROJECT, async (projectId: string, ack?: (ok: boolean) => void) => {
       try {
@@ -56,5 +77,37 @@ export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
     });
   });
 
+  // Subscribe to worker-emitted asset events over Redis Pub/Sub
+  try {
+    subscriberClient = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+    subscriberClient.on('error', (err) => {
+      logger.warn('Redis socket subscriber error', { error: err.message });
+    });
+    subscriberClient.subscribe(REDIS_ASSET_EVENTS_CHANNEL, (err) => {
+      if (err) {
+        logger.warn('Failed to subscribe to Redis asset events channel', { error: err.message });
+      }
+    });
+    subscriberClient.on('message', (_channel, message) => {
+      try {
+        const event = JSON.parse(message) as AssetRealtimeEventPayload;
+        emitAssetEvent(event);
+      } catch (err) {
+        logger.warn('Invalid asset event payload from Redis', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    });
+  } catch (err) {
+    logger.warn('Redis pub/sub bridge unavailable', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
   return io;
+}
+
+export async function closeSocketBridge(): Promise<void> {
+  await subscriberClient?.quit().catch(() => undefined);
+  subscriberClient = null;
 }

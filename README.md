@@ -20,14 +20,18 @@ Monorepo managed with **npm workspaces**:
 ### Prerequisites
 - Node.js >= 20
 - npm >= 10
-- Docker (for MongoDB, Redis, MinIO) — or local MongoDB + Redis instances
-- FFmpeg & FFprobe (required for Phase 2+ media processing & rendering)
+- Docker Desktop (for MongoDB, Redis, MinIO) — or local MongoDB + Redis + MinIO instances
+- **FFmpeg & FFprobe** (required for Phase 2+ media ingestion, thumbnails, waveforms, proxy generation, and rendering)
+  - Windows: `winget install Gyan.FFmpeg` (then restart terminal and verify `ffmpeg -version` & `ffprobe -version`)
+  - macOS: `brew install ffmpeg`
+  - Linux: `sudo apt install ffmpeg`
 
-### 1. Start infrastructure
+### 1. Start infrastructure (MongoDB, Redis, MinIO)
 ```bash
 cp .env.example .env
 npm run infra:up
 ```
+The API automatically ensures the private S3/MinIO bucket (`S3_BUCKET=cutcraft-media`) exists on startup and configures CORS for browser multipart uploads. Credentials stay exclusively on the backend (`S3_ACCESS_KEY` / `S3_SECRET_KEY`).
 
 ### 2. Install & build
 ```bash
@@ -53,10 +57,10 @@ npm test
 
 ## Implementation Status
 
-- **Phase 1: Foundation** — Monorepo, shared schemas, timeline engine core, MongoDB/Mongoose models, JWT auth, project CRUD, Socket.IO gateway, worker scaffold, dark-theme frontend shell & dashboard.
-- **Phase 2: Media System** — Pending (S3 multipart presigned uploads, FFprobe metadata, thumbnails, proxies, waveforms).
-- **Phase 3: Timeline Editor** — Pending (interactive canvas/DOM multi-track timeline, drag/drop, waveforms, scrubbing, autosave).
-- **Phase 4: Rendering** — Pending (timeline-to-FFmpeg filter graph compiler, async BullMQ rendering, live progress).
-- **Phase 5: AI Intelligence** — Pending (provider abstractions, transcription, scene detection, AI edit planner & approval UI).
-- **Phase 6: Advanced AI** — Pending (B-roll suggestions, captions, silence removal, Shorts Studio).
-- **Phase 7: Production Readiness** — Pending (full version history UI, benchmarks, Dockerfiles, monitoring).
+- **Phase 1: Foundation** — Monorepo, shared schemas, timeline engine core, MongoDB/Mongoose models, JWT auth, project CRUD, Socket.IO gateway, dark-theme frontend shell & dashboard.
+- **Phase 2: Media Ingestion System** — Private S3/MinIO multipart presigned uploads, `UploadSession` TTL tracking, explicit asset state machine (`UPLOADING` → `UPLOADED` → `VALIDATING` → `PROCESSING` → `PROXY_GENERATING` → `READY` / `FAILED` / `DELETING`), BullMQ `MEDIA_INGESTION` & `PROXY_GENERATION` workers (FFprobe metadata, thumbnail, contact sheet, waveform peaks JSON, 720p H.264 proxy), Redis→Socket.IO real-time updates, and live Media Library UI.
+- **Phase 3: Timeline Editor** — Pending.
+- **Phase 4: Rendering** — Pending.
+- **Phase 5: AI Intelligence** — Pending.
+- **Phase 6: Advanced AI** — Pending.
+- **Phase 7: Production Readiness** — Pending.
