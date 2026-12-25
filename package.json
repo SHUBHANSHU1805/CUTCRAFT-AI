@@ -1,0 +1,25 @@
+{
+  "name": "cutcraft-ai",
+  "private": true,
+  "version": "0.1.0",
+  "description": "CUTCRAFT AI — AI-native non-linear video editing platform",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@cutcraft/api",
+    "dev:web": "npm run dev --workspace=@cutcraft/web",
+    "dev:api": "npm run dev --workspace=@cutcraft/api",
+    "dev:worker": "npm run dev --workspace=@cutcraft/worker",
+    "build": "npm run build --workspace=@cutcraft/shared && npm run build --workspace=@cutcraft/timeline-engine && npm run build --workspace=@cutcraft/api && npm run build --workspace=@cutcraft/worker && npm run build --workspace=@cutcraft/web",
+    "test": "npm run test --workspace=@cutcraft/timeline-engine && npm run test --workspace=@cutcraft/api",
+    "typecheck": "npm run typecheck --workspace=@cutcraft/shared && npm run typecheck --workspace=@cutcraft/timeline-engine && npm run typecheck --workspace=@cutcraft/api && npm run typecheck --workspace=@cutcraft/worker && npm run typecheck --workspace=@cutcraft/web",
+    "infra:up": "docker compose up -d mongo redis minio",
+    "infra:down": "docker compose down"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
