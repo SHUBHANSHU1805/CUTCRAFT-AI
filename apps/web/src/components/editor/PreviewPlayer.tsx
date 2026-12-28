@@ -17,6 +17,7 @@ import type { AspectRatio, PreviewUrlResponseDTO } from '@cutcraft/shared';
 import { mapTimelineToSourceTime } from '@cutcraft/timeline-engine';
 import { apiRequest } from '../../lib/api';
 import { useTimelineStore } from '../../stores/timelineStore';
+import { StudioSlider } from '../ui/StudioPrimitives';
 
 function formatTimecode(sec: number): string {
   const safe = Math.max(0, sec);
@@ -305,16 +306,15 @@ export function PreviewPlayer() {
       </div>
 
       {/* Scrubber strip */}
-      <div className="h-2 shrink-0 bg-studio-bg px-4 flex items-center">
-        <input
-          type="range"
+      <div className="h-3 shrink-0 bg-studio-bg px-4 flex items-center">
+        <StudioSlider
           min={0}
           max={Math.max(1, duration)}
           step={0.01}
           value={Math.min(playhead, Math.max(1, duration))}
-          onChange={(e) => setPlayhead(Number(e.target.value))}
-          aria-label="Preview timeline scrubber"
-          className="w-full h-1 accent-violet-500 cursor-pointer"
+          onChange={setPlayhead}
+          ariaLabel="Preview timeline scrubber"
+          className="w-full"
         />
       </div>
 
@@ -383,19 +383,18 @@ export function PreviewPlayer() {
               <Volume2 className="w-3.5 h-3.5" />
             )}
           </button>
-          <input
-            type="range"
+          <StudioSlider
             min={0}
             max={1}
             step={0.05}
             value={monitorMuted ? 0 : monitorVolume}
-            onChange={(e) => {
-              const v = Number(e.target.value);
+            onChange={(v) => {
               setMonitorVolume(v);
               if (v > 0 && monitorMuted) setMonitorMuted(false);
             }}
-            aria-label="Monitor volume"
-            className="w-16 accent-violet-500 cursor-pointer"
+            accent="emerald"
+            ariaLabel="Monitor volume"
+            className="w-16"
           />
         </div>
       </div>

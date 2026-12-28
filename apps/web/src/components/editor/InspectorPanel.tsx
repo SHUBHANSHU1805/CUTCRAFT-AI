@@ -14,6 +14,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useTimelineStore } from '../../stores/timelineStore';
+import { StudioSlider } from '../ui/StudioPrimitives';
 
 const SUGGESTED_COMMANDS = [
   'Remove the first 10 seconds',
@@ -251,14 +252,14 @@ export function InspectorPanel() {
                   <span>Scale</span>
                   <span className="font-mono text-studio-text">{Math.round(clip.transform.scale * 100)}%</span>
                 </div>
-                <input
-                  type="range"
+                <StudioSlider
                   min={0.2}
                   max={3}
                   step={0.05}
                   value={clip.transform.scale}
-                  onChange={(e) => updateClipTransform(clip.id, { scale: Number(e.target.value) })}
-                  className="w-full accent-violet-500"
+                  onChange={(v) => updateClipTransform(clip.id, { scale: v })}
+                  ariaLabel="Scale"
+                  className="w-full"
                 />
               </div>
 
@@ -268,14 +269,14 @@ export function InspectorPanel() {
                   <span>Rotation</span>
                   <span className="font-mono text-studio-text">{clip.transform.rotation}°</span>
                 </div>
-                <input
-                  type="range"
+                <StudioSlider
                   min={-180}
                   max={180}
                   step={1}
                   value={clip.transform.rotation}
-                  onChange={(e) => updateClipTransform(clip.id, { rotation: Number(e.target.value) })}
-                  className="w-full accent-violet-500"
+                  onChange={(v) => updateClipTransform(clip.id, { rotation: v })}
+                  ariaLabel="Rotation"
+                  className="w-full"
                 />
               </div>
 
@@ -285,14 +286,14 @@ export function InspectorPanel() {
                   <span>Opacity</span>
                   <span className="font-mono text-studio-text">{Math.round(clip.transform.opacity * 100)}%</span>
                 </div>
-                <input
-                  type="range"
+                <StudioSlider
                   min={0}
                   max={1}
                   step={0.05}
                   value={clip.transform.opacity}
-                  onChange={(e) => updateClipTransform(clip.id, { opacity: Number(e.target.value) })}
-                  className="w-full accent-violet-500"
+                  onChange={(v) => updateClipTransform(clip.id, { opacity: v })}
+                  ariaLabel="Opacity"
+                  className="w-full"
                 />
               </div>
 
@@ -313,14 +314,14 @@ export function InspectorPanel() {
                   <span>Speed</span>
                   <span className="font-mono text-studio-text">{clip.playbackSpeed.toFixed(2)}×</span>
                 </div>
-                <input
-                  type="range"
+                <StudioSlider
                   min={0.25}
                   max={4}
                   step={0.05}
                   value={clip.playbackSpeed}
-                  onChange={(e) => changeClipSpeed(clip.id, Number(e.target.value))}
-                  className="w-full accent-violet-500"
+                  onChange={(v) => changeClipSpeed(clip.id, v)}
+                  ariaLabel="Playback speed"
+                  className="w-full"
                 />
                 <div className="grid grid-cols-4 gap-1 pt-0.5">
                   {[0.5, 1, 1.5, 2].map((s) => (
@@ -356,14 +357,15 @@ export function InspectorPanel() {
                     {clip.muted ? 'Muted' : `${Math.round(clip.volume * 100)}%`}
                   </button>
                 </div>
-                <input
-                  type="range"
+                <StudioSlider
                   min={0}
                   max={2}
                   step={0.05}
                   value={clip.volume}
-                  onChange={(e) => changeClipVolume(clip.id, Number(e.target.value))}
-                  className="w-full accent-emerald-500"
+                  onChange={(v) => changeClipVolume(clip.id, v)}
+                  accent="emerald"
+                  ariaLabel="Clip volume"
+                  className="w-full"
                 />
               </div>
             </CollapsibleSection>
