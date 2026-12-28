@@ -1,0 +1,83 @@
+import type { ButtonHTMLAttributes, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
+
+interface PanelButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  active?: boolean;
+  variant?: 'ghost' | 'surface' | 'accent';
+}
+
+export function PanelButton({
+  active = false,
+  variant = 'ghost',
+  className = '',
+  children,
+  ...props
+}: PanelButtonProps) {
+  const base =
+    'inline-flex items-center justify-center rounded-md text-xs font-medium transition-colors disabled:opacity-35 disabled:cursor-not-allowed';
+  const style =
+    variant === 'accent'
+      ? 'bg-studio-accent hover:bg-studio-accent-hover text-white'
+      : variant === 'surface'
+        ? active
+          ? 'bg-studio-accent/20 border border-studio-accent/50 text-violet-200'
+          : 'bg-studio-surface hover:bg-studio-elevated border border-studio-border text-studio-text'
+        : active
+          ? 'bg-studio-accent/20 text-violet-200 border border-studio-accent/40'
+          : 'text-studio-secondary hover:text-studio-text hover:bg-studio-elevated border border-transparent';
+
+  return (
+    <button className={`${base} ${style} ${className}`} {...props}>
+      {children}
+    </button>
+  );
+}
+
+export function StudioBadge({
+  tone = 'neutral',
+  children,
+}: {
+  tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
+  children: ReactNode;
+}) {
+  const styles = {
+    neutral: 'bg-studio-surface border-studio-border text-studio-secondary',
+    accent: 'bg-studio-accent/15 border-studio-accent/40 text-violet-300',
+    success: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300',
+    warning: 'bg-amber-500/15 border-amber-500/35 text-amber-300',
+    danger: 'bg-red-500/15 border-red-500/35 text-red-300',
+  };
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-mono leading-none ${styles[tone]}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function ResizeHandle({
+  orientation,
+  active = false,
+  onMouseDown,
+  title,
+}: {
+  orientation: 'vertical' | 'horizontal';
+  active?: boolean;
+  onMouseDown: (e: ReactMouseEvent) => void;
+  title: string;
+}) {
+  const isVertical = orientation === 'vertical';
+  return (
+    <div
+      role="separator"
+      aria-orientation={isVertical ? 'vertical' : 'horizontal'}
+      onMouseDown={onMouseDown}
+      title={title}
+      className={`shrink-0 transition-colors ${
+        isVertical
+          ? 'w-1 cursor-col-resize'
+          : 'h-1 cursor-row-resize'
+      } ${active ? 'bg-studio-accent' : 'bg-studio-border hover:bg-studio-accent/70'}`}
+    />
+  );
+}
