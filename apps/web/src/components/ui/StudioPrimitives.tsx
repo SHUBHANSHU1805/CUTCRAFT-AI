@@ -81,3 +81,43 @@ export function ResizeHandle({
     />
   );
 }
+
+export function StudioSlider({
+  min,
+  max,
+  step = 1,
+  value,
+  onChange,
+  accent = 'purple',
+  className = '',
+  ariaLabel,
+}: {
+  min: number;
+  max: number;
+  step?: number;
+  value: number;
+  onChange: (value: number) => void;
+  accent?: 'purple' | 'emerald';
+  className?: string;
+  ariaLabel?: string;
+}) {
+  const safeMax = max > min ? max : min + 1;
+  const pct = Math.max(0, Math.min(100, ((value - min) / (safeMax - min)) * 100));
+  const fillColor = accent === 'emerald' ? '#22C55E' : '#8B5CF6';
+
+  return (
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      aria-label={ariaLabel}
+      onChange={(e) => onChange(Number(e.target.value))}
+      style={{
+        background: `linear-gradient(to right, ${fillColor} 0%, ${fillColor} ${pct}%, #292C36 ${pct}%, #292C36 100%)`,
+      }}
+      className={`studio-range ${accent === 'emerald' ? 'studio-range-audio' : ''} ${className}`}
+    />
+  );
+}

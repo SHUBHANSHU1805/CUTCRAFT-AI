@@ -59,3 +59,47 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* Custom dark-theme range sliders (fallback for any native range input) */
+input[type='range'].studio-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background-color: #292C36;
+  cursor: pointer;
+}
+
+input[type='range'].studio-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #F4F4F5;
+  border: 2px solid #8B5CF6;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  transition: transform 0.1s ease, background-color 0.1s ease;
+}
+
+input[type='range'].studio-range:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+  background: #FFFFFF;
+}
+
+input[type='range'].studio-range::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #F4F4F5;
+  border: 2px solid #8B5CF6;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+input[type='range'].studio-range.studio-range-audio::-webkit-slider-thumb {
+  border-color: #22C55E;
+}
+
+input[type='range'].studio-range.studio-range-audio::-moz-range-thumb {
+  border-color: #22C55E;
+}
