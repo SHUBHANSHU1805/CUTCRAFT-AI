@@ -3,8 +3,10 @@ import { Server as SocketIOServer } from 'socket.io';
 import { Redis } from 'ioredis';
 import {
   REDIS_ASSET_EVENTS_CHANNEL,
+  REDIS_RENDER_EVENTS_CHANNEL,
   SocketEvents,
   type AssetRealtimeEventPayload,
+  type RenderRealtimeEventPayload,
 } from '@cutcraft/shared';
 import { env } from './config/env.js';
 import { verifyToken } from './middleware/auth.js';
@@ -25,6 +27,12 @@ export function emitAssetEvent(payload: AssetRealtimeEventPayload): void {
 export function emitProjectEvent(projectId: string, event: string, payload: unknown): void {
   if (!ioInstance) return;
   ioInstance.to(`project:${projectId}`).emit(event, payload);
+}
+
+export function emitRenderEvent(payload: RenderRealtimeEventPayload): void {
+  if (!ioInstance) return;
+  ioInstance.to(`user:${payload.ownerId}`).emit(payload.event, payload);
+  ioInstance.to(`project:${payload.projectId}`).emit(payload.event, payload);
 }
 
 export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
@@ -88,17 +96,23 @@ export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
     subscriberClient.on('error', (err) => {
       logger.warn('Redis socket subscriber error', { error: err.message });
     });
-    subscriberClient.subscribe(REDIS_ASSET_EVENTS_CHANNEL, (err) => {
+    subscriberClient.subscribe(REDIS_ASSET_EVENTS_CHANNEL, REDIS_RENDER_EVENTS_CHANNEL, (err) => {
       if (err) {
-        logger.warn('Failed to subscribe to Redis asset events channel', { error: err.message });
+        logger.warn('Failed to subscribe to Redis event channels', { error: err.message });
       }
     });
-    subscriberClient.on('message', (_channel, message) => {
+    subscriberClient.on('message', (channel, message) => {
       try {
-        const event = JSON.parse(message) as AssetRealtimeEventPayload;
-        emitAssetEvent(event);
+        if (channel === REDIS_RENDER_EVENTS_CHANNEL) {
+          const event = JSON.parse(message) as RenderRealtimeEventPayload;
+          emitRenderEvent(event);
+        } else {
+          const event = JSON.parse(message) as AssetRealtimeEventPayload;
+          emitAssetEvent(event);
+        }
       } catch (err) {
-        logger.warn('Invalid asset event payload from Redis', {
+        logger.warn('Invalid event payload from Redis', {
+          channel,
           error: err instanceof Error ? err.message : String(err),
         });
       }

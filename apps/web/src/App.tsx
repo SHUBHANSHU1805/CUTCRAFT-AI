@@ -7,6 +7,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { EditorPage } from './pages/EditorPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
 import { MediaLibraryPage } from './pages/MediaLibraryPage';
+import { ExportsPage } from './pages/ExportsPage';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, initialized } = useAuthStore();
@@ -56,7 +57,7 @@ export function App() {
           <Route path="/projects" element={<DashboardPage title="My Projects" />} />
           <Route path="/media" element={<MediaLibraryPage />} />
           <Route path="/shorts" element={<ModulePlaceholderPage section="shorts" />} />
-          <Route path="/exports" element={<ModulePlaceholderPage section="exports" />} />
+          <Route path="/exports" element={<ExportsPage />} />
           <Route path="/settings" element={<ModulePlaceholderPage section="settings" />} />
         </Route>
 

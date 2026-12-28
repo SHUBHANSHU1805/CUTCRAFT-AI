@@ -7,6 +7,7 @@ import { logger } from './logger.js';
 let connection: Redis | null = null;
 let mediaIngestionQueue: Queue | null = null;
 let proxyGenerationQueue: Queue | null = null;
+let videoRenderingQueue: Queue | null = null;
 
 function getRedisConnection(): Redis {
   if (!connection) {
@@ -67,13 +68,50 @@ export async function enqueueMediaIngestion(payload: MediaJobPayload, jobSuffix?
   return job.id ?? jobId;
 }
 
+export function getVideoRenderingQueue(): Queue {
+  if (!videoRenderingQueue) {
+    videoRenderingQueue = new Queue(QueueName.VIDEO_RENDERING, {
+      connection: getRedisConnection(),
+      defaultJobOptions: {
+        attempts: 2,
+        backoff: { type: 'exponential', delay: 5000 },
+        removeOnComplete: 200,
+        removeOnFail: 500,
+      },
+    });
+  }
+  return videoRenderingQueue;
+}
+
+export interface VideoRenderJobPayload {
+  jobId: string;
+  projectId: string;
+  sequenceId: string;
+  ownerId: string;
+  settings: {
+    format: 'mp4';
+    codec: 'h264';
+    resolution: '720p' | '1080p';
+    frameRate: number;
+  };
+}
+
+export async function enqueueVideoRender(payload: VideoRenderJobPayload): Promise<string> {
+  const queue = getVideoRenderingQueue();
+  const bullId = `render:${payload.jobId}`;
+  const job = await queue.add('render-video', payload, { jobId: bullId });
+  return job.id ?? bullId;
+}
+
 export async function closeQueues(): Promise<void> {
   await Promise.all([
     mediaIngestionQueue?.close(),
     proxyGenerationQueue?.close(),
+    videoRenderingQueue?.close(),
     connection?.quit().catch(() => undefined),
   ]);
   mediaIngestionQueue = null;
   proxyGenerationQueue = null;
+  videoRenderingQueue = null;
   connection = null;
 }

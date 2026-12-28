@@ -23,6 +23,7 @@ import { MediaPanel } from '../components/editor/MediaPanel';
 import { PreviewPlayer } from '../components/editor/PreviewPlayer';
 import { TimelinePanel } from '../components/editor/TimelinePanel';
 import { InspectorPanel } from '../components/editor/InspectorPanel';
+import { ExportModal } from '../components/editor/ExportModal';
 import { PanelButton, ResizeHandle } from '../components/ui/StudioPrimitives';
 
 const LAYOUT_STORAGE_KEY = 'cutcraft_workspace_layout_v1';
@@ -94,6 +95,7 @@ export function EditorPage() {
 
   const [layout, setLayout] = useState<WorkspaceLayout>(loadLayout);
   const [resizingAxis, setResizingAxis] = useState<'left' | 'right' | 'timeline' | null>(null);
+  const [showExport, setShowExport] = useState(false);
 
   useEffect(() => {
     try {
@@ -357,9 +359,9 @@ export function EditorPage() {
             Save
           </PanelButton>
           <button
-            disabled
-            title="Export activates in Phase 4 (FFmpeg Render Worker)"
-            className="inline-flex items-center gap-1.5 rounded-md bg-studio-accent/45 px-3 py-1.5 text-xs font-medium text-white/75 cursor-not-allowed"
+            onClick={() => setShowExport(true)}
+            title="Export timeline to MP4 (H.264)"
+            className="inline-flex items-center gap-1.5 rounded-md bg-studio-accent hover:bg-studio-accent-hover px-3 py-1.5 text-xs font-medium text-white transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             Export
@@ -422,6 +424,8 @@ export function EditorPage() {
       >
         <TimelinePanel />
       </div>
+
+      {showExport && <ExportModal onClose={() => setShowExport(false)} />}
     </div>
   );
 }

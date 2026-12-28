@@ -60,7 +60,7 @@ npm test
 - **Phase 1: Foundation** — Monorepo, shared schemas, timeline engine core, MongoDB/Mongoose models, JWT auth, project CRUD, Socket.IO gateway, dark-theme frontend shell & dashboard.
 - **Phase 2: Media Ingestion System** — Private S3/MinIO multipart presigned uploads, `UploadSession` TTL tracking, explicit asset state machine (`UPLOADING` → `UPLOADED` → `VALIDATING` → `PROCESSING` → `PROXY_GENERATING` → `READY` / `FAILED` / `DELETING`), BullMQ `MEDIA_INGESTION` & `PROXY_GENERATION` workers (FFprobe metadata, thumbnail, contact sheet, waveform peaks JSON, 720p H.264 proxy), Redis→Socket.IO real-time updates, and live Media Library UI.
 - **Phase 3: Timeline Editor** — Interactive multi-track NLE workspace backed by `@cutcraft/timeline-engine`, Zustand store with undo/redo + debounced autosave, optimistic revision locking (`GET/PUT /api/v1/projects/:id/timeline`, `POST /operations`, `POST /operations/batch`), HTML5 preview player synced to playhead & playback speed, drag/drop from Media Library, clip moving, trim handles, snapping, split (`S`), delete (`Del`), track mute/visibility/lock, clip inspector, and keyboard shortcuts.
-- **Phase 4: Rendering** — Pending.
+- **Phase 4: Rendering** — Pure timeline-to-FFmpeg filter graph compiler (`apps/worker/src/lib/renderGraph.ts`), BullMQ `VIDEO_RENDERING` worker (original high-res source media, H.264/AAC MP4 `+faststart`, aspect-ratio safe scaling, multi-track audio mixing, live Redis→Socket.IO progress), `/api/v1/projects/:id/render` & `/api/v1/render/*` APIs, live Editor Export modal, and Recent Exports page.
 - **Phase 5: AI Intelligence** — Pending.
 - **Phase 6: Advanced AI** — Pending.
 - **Phase 7: Production Readiness** — Pending.

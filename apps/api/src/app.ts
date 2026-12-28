@@ -8,6 +8,7 @@ import { authRouter } from './routes/auth.routes.js';
 import { projectsRouter } from './routes/projects.routes.js';
 import { assetsRouter } from './routes/assets.routes.js';
 import { operationsRouter, timelineRouter } from './routes/timeline.routes.js';
+import { projectRenderRouter, renderRouter } from './routes/render.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
 export function createApp(): express.Express {
@@ -34,6 +35,8 @@ export function createApp(): express.Express {
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/projects/:id/timeline', timelineRouter);
   app.use('/api/v1/projects/:id/operations', operationsRouter);
+  app.use('/api/v1/projects/:id/render', projectRenderRouter);
+  app.use('/api/v1/render', renderRouter);
   app.use('/api/v1/projects', projectsRouter);
   app.use('/api/v1/assets', assetsRouter);
 

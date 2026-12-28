@@ -5,6 +5,7 @@ import { Queue, Worker } from 'bullmq';
 import { QueueName } from '@cutcraft/shared';
 import { createMediaIngestionProcessor } from './processors/mediaIngestion.js';
 import { processProxyGeneration } from './processors/proxyGeneration.js';
+import { processVideoRendering } from './processors/videoRendering.js';
 import { closeEventPublisher } from './lib/events.js';
 
 dotenv.config({ path: '../../.env' });
@@ -14,6 +15,7 @@ const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/cutcra
 const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
 const INGEST_CONCURRENCY = Number(process.env.INGEST_CONCURRENCY || 2);
 const PROXY_CONCURRENCY = Number(process.env.PROXY_CONCURRENCY || 1);
+const RENDER_CONCURRENCY = Number(process.env.RENDER_CONCURRENCY || 1);
 
 function log(level: 'info' | 'warn' | 'error', msg: string, meta?: Record<string, unknown>) {
   console.log(
@@ -56,6 +58,12 @@ async function bootstrap() {
     { connection, concurrency: PROXY_CONCURRENCY },
   );
 
+  const renderWorker = new Worker(
+    QueueName.VIDEO_RENDERING,
+    processVideoRendering,
+    { connection, concurrency: RENDER_CONCURRENCY },
+  );
+
   ingestionWorker.on('completed', (job) => log('info', 'MEDIA_INGESTION completed', { jobId: job.id }));
   ingestionWorker.on('failed', (job, err) =>
     log('error', 'MEDIA_INGESTION failed', { jobId: job?.id, error: err.message }),
@@ -66,10 +74,16 @@ async function bootstrap() {
     log('error', 'PROXY_GENERATION failed', { jobId: job?.id, error: err.message }),
   );
 
-  log('info', 'BullMQ media workers started', {
-    queues: [QueueName.MEDIA_INGESTION, QueueName.PROXY_GENERATION],
+  renderWorker.on('completed', (job) => log('info', 'VIDEO_RENDERING completed', { jobId: job.id }));
+  renderWorker.on('failed', (job, err) =>
+    log('error', 'VIDEO_RENDERING failed', { jobId: job?.id, error: err.message }),
+  );
+
+  log('info', 'BullMQ workers started', {
+    queues: [QueueName.MEDIA_INGESTION, QueueName.PROXY_GENERATION, QueueName.VIDEO_RENDERING],
     ingestConcurrency: INGEST_CONCURRENCY,
     proxyConcurrency: PROXY_CONCURRENCY,
+    renderConcurrency: RENDER_CONCURRENCY,
   });
 
   const shutdown = async () => {
@@ -77,6 +91,7 @@ async function bootstrap() {
     await Promise.all([
       ingestionWorker.close(),
       proxyWorker.close(),
+      renderWorker.close(),
       proxyQueue.close(),
       closeEventPublisher(),
       connection.quit().catch(() => undefined),
