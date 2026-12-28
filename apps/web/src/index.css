@@ -2,22 +2,60 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --cc-bg: #0C0D10;
+  --cc-panel: #131419;
+  --cc-surface: #191B22;
+  --cc-elevated: #20222B;
+  --cc-border: #292C36;
+  --cc-accent: #8B5CF6;
+  --cc-accent-hover: #A78BFA;
+  --cc-text: #F4F4F5;
+  --cc-text-secondary: #A1A1AA;
+  --cc-text-muted: #71717A;
+  --cc-success: #22C55E;
+  --cc-warning: #F59E0B;
+  --cc-danger: #EF4444;
+}
+
 @layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
   body {
-    @apply bg-studio-bg text-studio-text font-sans;
+    background-color: var(--cc-bg);
+    color: var(--cc-text);
+    @apply font-sans text-[13px] leading-snug;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  a:focus-visible {
+    outline: 2px solid rgba(139, 92, 246, 0.55);
+    outline-offset: 1px;
   }
 
   ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
   }
   ::-webkit-scrollbar-track {
-    @apply bg-studio-bg;
+    background: var(--cc-bg);
   }
   ::-webkit-scrollbar-thumb {
-    @apply bg-studio-border rounded-full;
+    background: var(--cc-border);
+    border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    @apply bg-studio-muted/50;
+    background: #3b3f4e;
   }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
