@@ -22,6 +22,11 @@ export function emitAssetEvent(payload: AssetRealtimeEventPayload): void {
   }
 }
 
+export function emitProjectEvent(projectId: string, event: string, payload: unknown): void {
+  if (!ioInstance) return;
+  ioInstance.to(`project:${projectId}`).emit(event, payload);
+}
+
 export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
     cors: {
