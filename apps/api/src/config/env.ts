@@ -26,6 +26,11 @@ const EnvSchema = z.object({
   MAX_UPLOAD_SIZE_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024 * 1024),
   UPLOAD_PART_SIZE_BYTES: z.coerce.number().int().min(5 * 1024 * 1024).default(10 * 1024 * 1024),
   LLM_PROVIDER: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_MODEL: z.string().default('gpt-4o-mini'),
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  ANTHROPIC_API_KEY: z.string().optional(),
   TRANSCRIPTION_PROVIDER: z.string().optional(),
   STOCK_MEDIA_PROVIDER: z.string().optional(),
 });

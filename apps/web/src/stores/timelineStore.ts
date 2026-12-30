@@ -70,6 +70,13 @@ interface TimelineStore {
   addTrack: (type: TrackType) => void;
   toggleTrackFlag: (trackId: string, flag: 'muted' | 'locked' | 'visible') => void;
   updateClipTransform: (clipId: string, patch: Partial<Clip['transform']>) => void;
+  applyServerSequence: (params: {
+    sequence: SequenceState;
+    revision: number;
+    label: string;
+    forward: EditOperation[];
+    inverse: EditOperation[];
+  }) => void;
 
   undo: () => void;
   redo: () => void;
@@ -394,6 +401,31 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
       saveStatus: 'dirty',
     });
     scheduleAutosave();
+  },
+
+  applyServerSequence: ({ sequence: nextSeq, revision, label, forward, inverse }) => {
+    const { sequence, project, undoStack } = get();
+    if (!sequence) return;
+    set({
+      sequence: nextSeq,
+      revision,
+      project: project
+        ? {
+            ...project,
+            revision,
+            aspectRatio: nextSeq.aspectRatio,
+            resolution: nextSeq.resolution,
+            duration: nextSeq.duration,
+          }
+        : project,
+      undoStack: [
+        ...undoStack.slice(-49),
+        { label, forward, inverse, prevSnapshot: sequence },
+      ],
+      redoStack: [],
+      saveStatus: 'saved',
+      saveError: null,
+    });
   },
 
   undo: () => {

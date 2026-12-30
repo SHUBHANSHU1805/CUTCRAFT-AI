@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Sliders,
   Sparkles,
@@ -12,16 +12,22 @@ import {
   History,
   Wand2,
   RotateCcw,
+  Loader2,
+  Check,
+  X,
+  AlertTriangle,
 } from 'lucide-react';
+import type { AISessionDTO, EditOperation, SequenceState } from '@cutcraft/shared';
+import { apiRequest } from '../../lib/api';
 import { useTimelineStore } from '../../stores/timelineStore';
 import { StudioSlider } from '../ui/StudioPrimitives';
 
 const SUGGESTED_COMMANDS = [
   'Remove the first 10 seconds',
-  'Remove long awkward pauses',
-  'Add subtitles to the entire video',
   'Convert the sequence to 9:16',
-  'Create three vertical Shorts',
+  'Mute the audio track',
+  'Speed up the first clip to 1.5x',
+  'Duplicate the selected clip',
 ];
 
 function CollapsibleSection({
@@ -54,9 +60,14 @@ function CollapsibleSection({
 
 export function InspectorPanel() {
   const {
+    project,
     sequence,
+    revision,
     selectedClipIds,
     undoStack,
+    saveStatus,
+    saveNow,
+    applyServerSequence,
     changeClipVolume,
     toggleMuteClip,
     changeClipSpeed,
@@ -67,17 +78,107 @@ export function InspectorPanel() {
 
   const [tab, setTab] = useState<'inspector' | 'ai'>('inspector');
   const [prompt, setPrompt] = useState('');
-  const [notice, setNotice] = useState<string | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [executing, setExecuting] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [activePlan, setActivePlan] = useState<AISessionDTO | null>(null);
+  const [selectedOpIndices, setSelectedOpIndices] = useState<number[]>([]);
+  const [aiHistory, setAiHistory] = useState<AISessionDTO[]>([]);
+
+  useEffect(() => {
+    if (tab !== 'ai' || !project) return;
+    void apiRequest<AISessionDTO[]>(`/projects/${project.id}/ai/history`)
+      .then(setAiHistory)
+      .catch(() => undefined);
+  }, [tab, project]);
 
   const clip =
     selectedClipIds.length > 0
       ? sequence?.clips.find((c) => c.id === selectedClipIds[0]) ?? null
       : null;
 
-  const handleSubmitPrompt = () => {
-    if (!prompt.trim()) return;
-    setNotice(
-      'AI edit planner is scheduled for Phase 5. No changes were applied to your timeline. Connect an LLM provider in Phase 5 to generate validated edit-plan batches.',
+  const handlePlan = async () => {
+    if (!project || !prompt.trim() || planning) return;
+    setPlanning(true);
+    setAiError(null);
+    try {
+      if (saveStatus === 'dirty') {
+        await saveNow();
+      }
+      const session = await apiRequest<AISessionDTO>(`/projects/${project.id}/ai/plan`, {
+        method: 'POST',
+        body: JSON.stringify({ prompt: prompt.trim() }),
+      });
+      setActivePlan(session);
+      setSelectedOpIndices(session.operations.map((o) => o.index));
+      setAiHistory((prev) => [session, ...prev.filter((s) => s.id !== session.id)]);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Unable to generate AI edit plan');
+    } finally {
+      setPlanning(false);
+    }
+  };
+
+  const handleApprovePlan = async () => {
+    if (!project || !activePlan || selectedOpIndices.length === 0) return;
+    setExecuting(true);
+    setAiError(null);
+    try {
+      const res = await apiRequest<{
+        session: AISessionDTO;
+        revision: number;
+        sequence: SequenceState;
+        inverse: EditOperation[];
+      }>(`/projects/${project.id}/ai/execute`, {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: activePlan.id,
+          baseRevision: activePlan.baseRevision,
+          operationIndices: selectedOpIndices,
+        }),
+      });
+
+      const approvedOps = activePlan.operations
+        .filter((o) => selectedOpIndices.includes(o.index))
+        .map((o) => o.operation);
+
+      applyServerSequence({
+        sequence: res.sequence,
+        revision: res.revision,
+        label: `AI: ${activePlan.summary.slice(0, 42)}`,
+        forward: approvedOps,
+        inverse: res.inverse,
+      });
+
+      setActivePlan(null);
+      setSelectedOpIndices([]);
+      setPrompt('');
+      setAiHistory((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Failed to apply AI plan');
+    } finally {
+      setExecuting(false);
+    }
+  };
+
+  const handleRejectPlan = async () => {
+    if (!project || !activePlan) return;
+    try {
+      const rejected = await apiRequest<AISessionDTO>(
+        `/projects/${project.id}/ai/${activePlan.id}/reject`,
+        { method: 'POST' },
+      );
+      setAiHistory((prev) => prev.map((s) => (s.id === rejected.id ? rejected : s)));
+    } catch {
+      // Clear local preview even if network fails
+    }
+    setActivePlan(null);
+    setSelectedOpIndices([]);
+  };
+
+  const toggleOpIndex = (idx: number) => {
+    setSelectedOpIndices((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx].sort((a, b) => a - b),
     );
   };
 
@@ -112,67 +213,158 @@ export function InspectorPanel() {
         {tab === 'ai' ? (
           <div className="h-full flex flex-col">
             <div className="flex-1 p-3.5 space-y-3.5 overflow-y-auto">
-              <div className="rounded-lg bg-studio-surface border border-studio-border p-3 space-y-1.5">
+              <div className="rounded-lg bg-studio-surface border border-studio-border p-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-studio-text font-medium text-[11px]">
                     <Wand2 className="w-3.5 h-3.5 text-studio-accent-soft" />
-                    Edit Planner
+                    AI Edit Planner
                   </span>
-                  <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[9px] font-mono text-amber-300">
-                    Phase 5
-                  </span>
+                  <span className="font-mono text-[9px] text-studio-muted">Rev {revision}</span>
                 </div>
-                <p className="text-[11px] text-studio-muted leading-relaxed">
-                  Natural-language prompts will generate previewable, validated timeline operation
-                  batches with approve/reject controls and revision checks.
+                <p className="text-[11px] text-studio-secondary leading-relaxed">
+                  Describe edits in plain English. Plans are schema-validated and dry-run against
+                  your timeline before you approve.
                 </p>
               </div>
 
-              {notice && (
-                <div className="rounded-lg bg-violet-500/10 border border-violet-500/30 p-2.5 text-[11px] text-violet-200 leading-relaxed">
-                  {notice}
+              {aiError && (
+                <div className="rounded-lg bg-red-500/10 border border-red-500/35 p-2.5 text-[11px] text-red-200 leading-relaxed flex items-start gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-400" />
+                  <span>{aiError}</span>
                 </div>
               )}
 
-              <div className="space-y-1.5">
-                <div className="text-[10px] font-mono uppercase tracking-wider text-studio-muted">
-                  Suggested commands
-                </div>
-                <div className="space-y-1.5">
-                  {SUGGESTED_COMMANDS.map((cmd) => (
-                    <button
-                      key={cmd}
-                      onClick={() => {
-                        setPrompt(cmd);
-                        setNotice(null);
-                      }}
-                      className="w-full text-left px-2.5 py-1.5 rounded-md bg-studio-surface/70 hover:bg-studio-hover border border-studio-border text-[11px] text-studio-text transition-colors"
-                    >
-                      {cmd}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {/* Active Structured Edit Plan Preview Card */}
+              {activePlan && (
+                <div className="rounded-lg bg-studio-surface border border-studio-accent/50 overflow-hidden shadow-lg">
+                  <div className="px-3 py-2 border-b border-studio-border bg-studio-accent/15 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-white">Proposed Edit Plan</span>
+                    <span className="text-[9px] font-mono text-violet-200 uppercase">
+                      {activePlan.provider}
+                    </span>
+                  </div>
+                  <div className="p-3 space-y-2.5">
+                    <p className="text-[11px] text-studio-text leading-relaxed">
+                      {activePlan.summary}
+                    </p>
+                    <div className="space-y-1.5">
+                      {activePlan.operations.map((op) => {
+                        const checked = selectedOpIndices.includes(op.index);
+                        return (
+                          <label
+                            key={op.index}
+                            className={`flex items-start gap-2 p-2 rounded-md border cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-studio-elevated border-studio-accent/40'
+                                : 'bg-studio-bg/50 border-studio-border opacity-60'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleOpIndex(op.index)}
+                              className="mt-0.5 accent-violet-500"
+                            />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[11px] text-studio-text leading-tight">
+                                {op.description}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-[9px] text-studio-muted">
+                                  {op.type}
+                                </span>
+                                {op.destructive && (
+                                  <span className="text-[9px] font-mono text-amber-300 bg-amber-500/15 border border-amber-500/30 px-1 rounded">
+                                    destructive
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
 
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        onClick={() => void handleRejectPlan()}
+                        disabled={executing}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-studio-border bg-studio-bg hover:bg-studio-elevated text-studio-secondary text-[11px]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Reject
+                      </button>
+                      <button
+                        onClick={() => void handleApprovePlan()}
+                        disabled={executing || selectedOpIndices.length === 0}
+                        className="inline-flex items-center justify-center gap-1 py-1.5 rounded-md bg-studio-accent hover:bg-studio-accent-hover disabled:opacity-45 text-white font-medium text-[11px]"
+                      >
+                        {executing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        Approve ({selectedOpIndices.length})
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Suggested commands */}
+              {!activePlan && (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-studio-muted">
+                    Suggested commands
+                  </div>
+                  <div className="space-y-1.5">
+                    {SUGGESTED_COMMANDS.map((cmd) => (
+                      <button
+                        key={cmd}
+                        onClick={() => {
+                          setPrompt(cmd);
+                          setAiError(null);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-md bg-studio-surface/70 hover:bg-studio-hover border border-studio-border text-[11px] text-studio-text transition-colors"
+                      >
+                        {cmd}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* History */}
               <div className="space-y-2 pt-2 border-t border-studio-border/60">
                 <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-studio-muted">
                   <History className="w-3 h-3" />
-                  Session Operations ({undoStack.length})
+                  AI & Undo History ({aiHistory.length + undoStack.length})
                 </div>
-                {undoStack.length === 0 ? (
-                  <p className="text-[11px] text-studio-muted/70">No timeline operations recorded yet.</p>
+                {aiHistory.length === 0 && undoStack.length === 0 ? (
+                  <p className="text-[11px] text-studio-muted/70">No operations recorded yet.</p>
                 ) : (
-                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                  <div className="space-y-1 max-h-40 overflow-y-auto">
+                    {aiHistory.slice(0, 5).map((s) => (
+                      <div
+                        key={s.id}
+                        className="flex items-center justify-between px-2 py-1 rounded bg-studio-surface/60 border border-studio-border/60 text-[10px]"
+                      >
+                        <span className="truncate text-studio-text">{s.prompt}</span>
+                        <span className="font-mono text-studio-muted shrink-0 ml-2 capitalize">
+                          {s.status}
+                        </span>
+                      </div>
+                    ))}
                     {undoStack
                       .slice()
                       .reverse()
-                      .slice(0, 8)
+                      .slice(0, 5)
                       .map((entry, idx) => (
                         <div
                           key={`${entry.label}-${idx}`}
-                          className="flex items-center justify-between px-2 py-1 rounded bg-studio-surface/50 border border-studio-border/60 text-[10px]"
+                          className="flex items-center justify-between px-2 py-1 rounded bg-studio-surface/40 border border-studio-border/40 text-[10px]"
                         >
-                          <span className="truncate text-studio-text">{entry.label}</span>
+                          <span className="truncate text-studio-secondary">{entry.label}</span>
                           <span className="font-mono text-studio-muted shrink-0 ml-2">
                             {entry.forward.length} op
                           </span>
@@ -190,19 +382,19 @@ export function InspectorPanel() {
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleSubmitPrompt();
+                    if (e.key === 'Enter') void handlePlan();
                   }}
-                  placeholder="Describe an edit (Phase 5)..."
+                  placeholder="Describe an edit..."
                   className="flex-1 min-w-0 rounded-lg bg-studio-surface border border-studio-border px-2.5 py-1.5 text-xs focus:outline-none focus:border-studio-accent"
                 />
                 <button
-                  onClick={handleSubmitPrompt}
-                  disabled={!prompt.trim()}
-                  title="Preview edit plan (Phase 5)"
-                  aria-label="Send prompt"
+                  onClick={() => void handlePlan()}
+                  disabled={!prompt.trim() || planning}
+                  title="Generate AI edit plan"
+                  aria-label="Generate AI edit plan"
                   className="p-2 rounded-lg bg-studio-accent hover:bg-studio-accent-hover disabled:opacity-40 text-white transition-colors shrink-0"
                 >
-                  <Send className="w-3.5 h-3.5" />
+                  {planning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
@@ -217,14 +409,13 @@ export function InspectorPanel() {
             {/* Clip summary */}
             <div className="px-3.5 py-3 border-b border-studio-border bg-studio-surface/30">
               <div className="text-studio-text font-semibold truncate">{clip.label}</div>
-              <div className="text-[10px] font-mono text-studio-muted mt-0.5">
+              <div className="text-[10px] font-mono text-studio-muted mt-0.5 tabular-nums">
                 TL {clip.timelineStart.toFixed(2)}s – {clip.timelineEnd.toFixed(2)}s · SRC{' '}
                 {clip.sourceStart.toFixed(2)}s – {clip.sourceEnd.toFixed(2)}s
               </div>
             </div>
 
             <CollapsibleSection title="Transform" defaultOpen>
-              {/* Position */}
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1">
                   <span className="text-[10px] text-studio-muted">Position X</span>
@@ -246,11 +437,10 @@ export function InspectorPanel() {
                 </label>
               </div>
 
-              {/* Scale */}
               <div className="space-y-1">
                 <div className="flex justify-between text-studio-muted text-[11px]">
                   <span>Scale</span>
-                  <span className="font-mono text-studio-text">{Math.round(clip.transform.scale * 100)}%</span>
+                  <span className="font-mono text-studio-text tabular-nums">{Math.round(clip.transform.scale * 100)}%</span>
                 </div>
                 <StudioSlider
                   min={0.2}
@@ -263,11 +453,10 @@ export function InspectorPanel() {
                 />
               </div>
 
-              {/* Rotation */}
               <div className="space-y-1">
                 <div className="flex justify-between text-studio-muted text-[11px]">
                   <span>Rotation</span>
-                  <span className="font-mono text-studio-text">{clip.transform.rotation}°</span>
+                  <span className="font-mono text-studio-text tabular-nums">{clip.transform.rotation}°</span>
                 </div>
                 <StudioSlider
                   min={-180}
@@ -280,11 +469,10 @@ export function InspectorPanel() {
                 />
               </div>
 
-              {/* Opacity */}
               <div className="space-y-1">
                 <div className="flex justify-between text-studio-muted text-[11px]">
                   <span>Opacity</span>
-                  <span className="font-mono text-studio-text">{Math.round(clip.transform.opacity * 100)}%</span>
+                  <span className="font-mono text-studio-text tabular-nums">{Math.round(clip.transform.opacity * 100)}%</span>
                 </div>
                 <StudioSlider
                   min={0}
@@ -312,7 +500,7 @@ export function InspectorPanel() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-studio-muted text-[11px]">
                   <span>Speed</span>
-                  <span className="font-mono text-studio-text">{clip.playbackSpeed.toFixed(2)}×</span>
+                  <span className="font-mono text-studio-text tabular-nums">{clip.playbackSpeed.toFixed(2)}×</span>
                 </div>
                 <StudioSlider
                   min={0.25}
@@ -373,7 +561,7 @@ export function InspectorPanel() {
             <CollapsibleSection title="Effects" defaultOpen={false}>
               {clip.effects.length === 0 ? (
                 <p className="text-[11px] text-studio-muted">
-                  No effects applied to this clip. Effect stack controls expand in Phase 4/5.
+                  No effects applied to this clip. Effect stack controls expand in a future phase.
                 </p>
               ) : (
                 <div className="space-y-1">
@@ -392,7 +580,6 @@ export function InspectorPanel() {
               )}
             </CollapsibleSection>
 
-            {/* Quick actions */}
             <div className="p-3.5 grid grid-cols-2 gap-2">
               <button
                 onClick={duplicateSelectedClip}
