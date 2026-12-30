@@ -671,6 +671,19 @@ export function TimelinePanel() {
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
           <button
+            onClick={() => {
+              if (scrollRef.current) {
+                const target = Math.max(0, playhead * zoom - scrollRef.current.clientWidth / 3);
+                scrollRef.current.scrollTo({ left: target, behavior: 'smooth' });
+              }
+            }}
+            title="Scroll timeline to playhead"
+            aria-label="Scroll to playhead"
+            className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded border border-studio-border hover:bg-studio-elevated hover:text-studio-text text-[10px]"
+          >
+            Playhead
+          </button>
+          <button
             onClick={fitToSequence}
             title="Fit timeline to sequence duration"
             aria-label="Fit to sequence"

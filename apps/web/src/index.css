@@ -3,11 +3,11 @@
 @tailwind utilities;
 
 :root {
-  --cc-bg: #0C0D10;
-  --cc-panel: #131419;
-  --cc-surface: #191B22;
-  --cc-elevated: #20222B;
-  --cc-border: #292C36;
+  --cc-bg: #101014;
+  --cc-panel: #19191F;
+  --cc-surface: #222229;
+  --cc-elevated: #262630;
+  --cc-border: #30303A;
   --cc-accent: #8B5CF6;
   --cc-accent-hover: #A78BFA;
   --cc-text: #F4F4F5;
@@ -16,6 +16,17 @@
   --cc-success: #22C55E;
   --cc-warning: #F59E0B;
   --cc-danger: #EF4444;
+}
+
+.studio-checkerboard {
+  background-color: #16161c;
+  background-image:
+    linear-gradient(45deg, #1f1f27 25%, transparent 25%),
+    linear-gradient(-45deg, #1f1f27 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1f1f27 75%),
+    linear-gradient(-45deg, transparent 75%, #1f1f27 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 
 @layer base {

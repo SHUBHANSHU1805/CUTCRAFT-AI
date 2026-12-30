@@ -29,11 +29,11 @@ interface ContextMenuState {
   asset: AssetDTO;
 }
 
-export function MediaPanel() {
+export function MediaPanel({ initialFilter = 'all' }: { initialFilter?: 'all' | AssetType }) {
   const navigate = useNavigate();
   const { assets, sequence, addClipFromAsset, refreshAssets } = useTimelineStore();
   const [query, setQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | AssetType>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | AssetType>(initialFilter);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [refreshing, setRefreshing] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);

@@ -58,7 +58,13 @@ function CollapsibleSection({
   );
 }
 
-export function InspectorPanel() {
+export function InspectorPanel({
+  externalTab,
+  onExternalTabChange,
+}: {
+  externalTab?: 'inspector' | 'ai';
+  onExternalTabChange?: (tab: 'inspector' | 'ai') => void;
+} = {}) {
   const {
     project,
     sequence,
@@ -71,12 +77,19 @@ export function InspectorPanel() {
     changeClipVolume,
     toggleMuteClip,
     changeClipSpeed,
+    changeAspectRatio,
+    addTrack,
     duplicateSelectedClip,
     deleteSelectedClips,
     updateClipTransform,
   } = useTimelineStore();
 
-  const [tab, setTab] = useState<'inspector' | 'ai'>('inspector');
+  const [internalTab, setInternalTab] = useState<'inspector' | 'ai'>('inspector');
+  const tab = externalTab ?? internalTab;
+  const setTab = (next: 'inspector' | 'ai') => {
+    setInternalTab(next);
+    onExternalTabChange?.(next);
+  };
   const [prompt, setPrompt] = useState('');
   const [planning, setPlanning] = useState(false);
   const [executing, setExecuting] = useState(false);
@@ -399,10 +412,117 @@ export function InspectorPanel() {
               </div>
             </div>
           </div>
+        ) : selectedClipIds.length > 1 ? (
+          <div className="p-4 space-y-4">
+            <div className="rounded-lg bg-studio-surface border border-studio-border p-3.5 space-y-1">
+              <div className="text-xs font-semibold text-white">
+                {selectedClipIds.length} clips selected
+              </div>
+              <p className="text-[11px] text-studio-secondary">
+                Use batch actions below or select a single clip to edit individual transform, speed, and audio properties.
+              </p>
+            </div>
+            <button
+              onClick={deleteSelectedClips}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 py-2 text-xs transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete {selectedClipIds.length} Selected Clips
+            </button>
+          </div>
+        ) : !clip && sequence ? (
+          <div>
+            <div className="px-3.5 py-3 border-b border-studio-border bg-studio-surface/35 flex items-center justify-between">
+              <div>
+                <div className="text-studio-text font-semibold text-xs">{sequence.name}</div>
+                <div className="text-[10px] font-mono text-studio-muted mt-0.5 tabular-nums">
+                  Sequence Properties
+                </div>
+              </div>
+              <span className="rounded-full bg-studio-surface border border-studio-border px-2 py-0.5 text-[10px] font-mono text-studio-secondary tabular-nums">
+                {sequence.duration.toFixed(2)}s
+              </span>
+            </div>
+
+            <CollapsibleSection title="Canvas" defaultOpen>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-studio-secondary">
+                  <span>Aspect Ratio</span>
+                  <select
+                    value={sequence.aspectRatio}
+                    onChange={(e) => changeAspectRatio(e.target.value as '16:9' | '9:16' | '1:1' | '4:5')}
+                    className="px-2 py-1 rounded bg-studio-surface border border-studio-border text-[11px] font-mono text-studio-text focus:outline-none focus:border-studio-accent"
+                  >
+                    <option value="16:9">16:9</option>
+                    <option value="9:16">9:16</option>
+                    <option value="1:1">1:1</option>
+                    <option value="4:5">4:5</option>
+                  </select>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-studio-secondary">
+                  <span>Resolution</span>
+                  <span className="font-mono text-studio-text tabular-nums">
+                    {sequence.resolution.width} × {sequence.resolution.height}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-studio-secondary">
+                  <span>Frame Rate</span>
+                  <span className="font-mono text-studio-text tabular-nums">
+                    {sequence.frameRate} fps
+                  </span>
+                </div>
+              </div>
+            </CollapsibleSection>
+
+            <CollapsibleSection title="Timeline Summary" defaultOpen>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg bg-studio-surface border border-studio-border p-2.5">
+                  <div className="text-[10px] font-mono text-studio-muted">TRACKS</div>
+                  <div className="text-base font-semibold font-mono text-studio-text tabular-nums mt-0.5">
+                    {sequence.tracks.length}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-studio-surface border border-studio-border p-2.5">
+                  <div className="text-[10px] font-mono text-studio-muted">CLIPS</div>
+                  <div className="text-base font-semibold font-mono text-studio-text tabular-nums mt-0.5">
+                    {sequence.clips.length}
+                  </div>
+                </div>
+              </div>
+            </CollapsibleSection>
+
+            <CollapsibleSection title="Quick Actions" defaultOpen>
+              <div className="space-y-1.5">
+                <button
+                  onClick={() => addTrack('video')}
+                  className="w-full py-1.5 px-2.5 rounded-md bg-studio-surface hover:bg-studio-hover border border-studio-border text-left text-[11px] text-studio-text transition-colors"
+                >
+                  + Add Video Track
+                </button>
+                <button
+                  onClick={() => addTrack('audio')}
+                  className="w-full py-1.5 px-2.5 rounded-md bg-studio-surface hover:bg-studio-hover border border-studio-border text-left text-[11px] text-studio-text transition-colors"
+                >
+                  + Add Audio Track
+                </button>
+                <button
+                  onClick={() => setTab('ai')}
+                  className="w-full py-1.5 px-2.5 rounded-md bg-studio-accent/15 hover:bg-studio-accent/25 border border-studio-accent/40 text-left text-[11px] text-violet-200 transition-colors inline-flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Open AI Assistant
+                </button>
+              </div>
+            </CollapsibleSection>
+
+            <p className="px-3.5 py-2 text-[10px] text-studio-muted leading-relaxed">
+              Select any clip on the timeline to inspect its transform, speed, audio, and effects.
+            </p>
+          </div>
         ) : !clip ? (
           <div className="h-full flex flex-col items-center justify-center text-center text-studio-muted gap-2 p-6">
             <Sliders className="w-6 h-6 opacity-40" />
-            <p className="text-xs">Select a clip on the timeline to inspect and adjust its properties.</p>
+            <p className="text-xs">Select a clip on the timeline to inspect its properties.</p>
           </div>
         ) : (
           <div>

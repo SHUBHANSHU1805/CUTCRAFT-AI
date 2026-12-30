@@ -52,6 +52,7 @@ export function PreviewPlayer() {
   const [monitorMuted, setMonitorMuted] = useState(false);
   const [previewQuality, setPreviewQuality] = useState<PreviewQuality>('proxy');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showCheckerboard, setShowCheckerboard] = useState(false);
 
   // Measure the available stage area dynamically so the canvas NEVER overflows
   useEffect(() => {
@@ -60,10 +61,10 @@ export function PreviewPlayer() {
 
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      // Account for p-4 (16px on each side = 32px)
+      // Tight 16px total gutter so the video fills the monitor cleanly like desktop NLEs
       setStageSize({
-        width: Math.max(0, Math.floor(rect.width - 32)),
-        height: Math.max(0, Math.floor(rect.height - 32)),
+        width: Math.max(0, Math.floor(rect.width - 16)),
+        height: Math.max(0, Math.floor(rect.height - 16)),
       });
     };
 
@@ -221,21 +222,33 @@ export function PreviewPlayer() {
   return (
     <section
       ref={monitorContainerRef}
-      className="flex-1 flex flex-col bg-[#08090c] min-w-0 min-h-0 overflow-hidden"
+      className="flex-1 flex flex-col bg-studio-panel min-w-0 min-h-0 overflow-hidden"
     >
       {/* Monitor header */}
-      <div className="h-8 shrink-0 px-3 border-b border-studio-border bg-studio-panel/80 flex items-center justify-between text-[11px] text-studio-muted">
+      <div className="h-9 shrink-0 px-3 border-b border-studio-border bg-studio-panel flex items-center justify-between text-[11px] text-studio-secondary">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-medium text-studio-text">Program Monitor</span>
+          <span className="font-semibold text-studio-text">Program</span>
           <span className="font-mono px-1.5 py-0.5 rounded bg-studio-surface border border-studio-border text-[10px]">
             {sequence?.aspectRatio ?? '16:9'}
           </span>
-          <span className="font-mono text-[10px] hidden md:inline">
+          <span className="font-mono text-[10px] text-studio-muted hidden md:inline tabular-nums">
             {sequence?.resolution.width ?? 1920}×{sequence?.resolution.height ?? 1080} · {sequence?.frameRate ?? 30}fps
           </span>
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setShowCheckerboard((c) => !c)}
+            title="Toggle transparency checkerboard"
+            aria-label="Toggle transparency checkerboard"
+            className={`h-6 px-2 rounded border text-[10px] font-mono transition-colors ${
+              showCheckerboard
+                ? 'bg-studio-accent/20 border-studio-accent/50 text-violet-200'
+                : 'bg-studio-surface border-studio-border text-studio-secondary hover:text-studio-text'
+            }`}
+          >
+            Grid
+          </button>
           <select
             value={previewQuality}
             onChange={(e) => setPreviewQuality(e.target.value as PreviewQuality)}
@@ -267,28 +280,34 @@ export function PreviewPlayer() {
       {/* Aspect-locked, strictly contained preview stage */}
       <div
         ref={stageRef}
-        className="flex-1 min-h-0 min-w-0 overflow-hidden relative flex items-center justify-center p-4"
+        className="flex-1 min-h-0 min-w-0 overflow-hidden relative flex items-center justify-center p-2 bg-[#0f0f13]"
       >
         <div
           style={{
             width: `${fittedCanvas.width}px`,
             height: `${fittedCanvas.height}px`,
           }}
-          className="relative shrink-0 rounded-md bg-black border border-studio-border/90 overflow-hidden flex items-center justify-center shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
+          className={`relative shrink-0 rounded-lg border border-studio-border/80 overflow-hidden flex items-center justify-center shadow-[0_10px_36px_rgba(0,0,0,0.55)] ${
+            showCheckerboard ? 'studio-checkerboard' : 'bg-black'
+          }`}
         >
           {activeClip && previewUrl && activeAsset?.type === 'video' ? (
             <video
               ref={videoRef}
               src={previewUrl}
+              controls={false}
+              disablePictureInPicture
+              controlsList="nodownload noplaybackrate noremoteplayback"
               playsInline
-              className="w-full h-full object-contain bg-black"
+              onClick={() => setIsPlaying(!isPlaying)}
+              className="w-full h-full object-contain cursor-pointer"
               style={transformStyle}
             />
           ) : activeClip && previewUrl && activeAsset?.type === 'image' ? (
             <img
               src={previewUrl}
               alt={activeClip.label}
-              className="w-full h-full object-contain bg-black"
+              className="w-full h-full object-contain"
               style={transformStyle}
             />
           ) : (
