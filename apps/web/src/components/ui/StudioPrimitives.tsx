@@ -55,15 +55,29 @@ export function StudioBadge({
   );
 }
 
+/**
+ * Keyboard-accessible workspace resize separator.
+ * Accessibility pattern adapted from MartinDelophy/ai-video-editor (WorkspaceDividers.jsx, MIT).
+ */
 export function ResizeHandle({
   orientation,
   active = false,
   onMouseDown,
+  onDoubleClick,
+  onKeyboardStep,
+  valueNow,
+  valueMin,
+  valueMax,
   title,
 }: {
   orientation: 'vertical' | 'horizontal';
   active?: boolean;
   onMouseDown: (e: ReactMouseEvent) => void;
+  onDoubleClick?: () => void;
+  onKeyboardStep?: (delta: number | 'min' | 'max' | 'reset') => void;
+  valueNow?: number;
+  valueMin?: number;
+  valueMax?: number;
   title: string;
 }) {
   const isVertical = orientation === 'vertical';
@@ -71,9 +85,35 @@ export function ResizeHandle({
     <div
       role="separator"
       aria-orientation={isVertical ? 'vertical' : 'horizontal'}
+      aria-label={title}
+      aria-valuemin={valueMin}
+      aria-valuemax={valueMax}
+      aria-valuenow={valueNow}
+      tabIndex={0}
       onMouseDown={onMouseDown}
+      onDoubleClick={onDoubleClick}
+      onKeyDown={(e) => {
+        if (!onKeyboardStep) return;
+        const step = e.shiftKey ? 40 : 8;
+        if ((isVertical && e.key === 'ArrowLeft') || (!isVertical && e.key === 'ArrowUp')) {
+          e.preventDefault();
+          onKeyboardStep(-step);
+        } else if ((isVertical && e.key === 'ArrowRight') || (!isVertical && e.key === 'ArrowDown')) {
+          e.preventDefault();
+          onKeyboardStep(step);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          onKeyboardStep('min');
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          onKeyboardStep('max');
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          onKeyboardStep('reset');
+        }
+      }}
       title={title}
-      className={`shrink-0 transition-colors ${
+      className={`shrink-0 transition-colors focus-visible:outline-none focus-visible:bg-studio-accent ${
         isVertical
           ? 'w-1 cursor-col-resize'
           : 'h-1 cursor-row-resize'

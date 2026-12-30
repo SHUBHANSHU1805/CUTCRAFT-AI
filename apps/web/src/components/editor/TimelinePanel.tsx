@@ -27,6 +27,13 @@ import {
   ZoomOut,
   Maximize,
 } from 'lucide-react';
+import {
+  formatTimelineSnapTime,
+  snapTimelineRange,
+  type TimelineSnapGuide,
+} from '../../lib/timelineSnap';
+import { collectCutcraftSnapPoints } from '../../lib/timelineAdapters';
+import { createHorizontalEdgeAutoScroller } from '../../lib/timelineEdgeAutoScroll';
 import type { AssetDTO, Clip, Track, TrackType } from '@cutcraft/shared';
 import { useTimelineStore } from '../../stores/timelineStore';
 import { StudioSlider } from '../ui/StudioPrimitives';
@@ -249,11 +256,21 @@ export function TimelinePanel() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const headerScrollRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
-  const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
+  const [snapGuide, setSnapGuide] = useState<TimelineSnapGuide | null>(null);
+  const [clipMenu, setClipMenu] = useState<{ x: number; y: number; clip: Clip } | null>(null);
   const [toolMode, setToolMode] = useState<'select' | 'razor'>('select');
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [waveforms, setWaveforms] = useState<Record<string, number[]>>({});
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>({});
+
+  const toggleMuteClip = useTimelineStore((s) => s.toggleMuteClip);
+
+  useEffect(() => {
+    if (!clipMenu) return;
+    const close = () => setClipMenu(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [clipMenu]);
 
   // Load real waveform peak JSON when assets provide waveformUrl
   useEffect(() => {
@@ -388,19 +405,41 @@ export function TimelinePanel() {
     };
     setDrag(dragState);
 
-    const onMove = (ev: MouseEvent) => {
-      const dx = ev.clientX - dragState.startX;
+    const snapPoints = snapEnabled
+      ? collectCutcraftSnapPoints(sequence, playhead, [clip.id])
+      : [];
+    const thresholdSec = 8 / zoom;
+
+    const applyPointerPosition = (clientX: number, scrollDeltaOffset = 0) => {
+      const dx = clientX - dragState.startX + scrollDeltaOffset;
       const dt = dx / zoom;
 
       if (dragState.mode === 'move') {
-        const snap = findSnapTarget(Math.max(0, dragState.origStart + dt), clip.id);
-        setSnapGuideTime(snap.snapped ? snap.value : null);
-        moveClip(clip.id, clip.trackId, snap.value);
+        const rawStart = Math.max(0, dragState.origStart + dt);
+        const dur = dragState.origEnd - dragState.origStart;
+        if (snapEnabled) {
+          const snapped = snapTimelineRange(rawStart, dur, snapPoints, thresholdSec);
+          setSnapGuide(snapped.guide);
+          moveClip(clip.id, clip.trackId, snapped.start);
+        } else {
+          setSnapGuide(null);
+          moveClip(clip.id, clip.trackId, rawStart);
+        }
       } else if (dragState.mode === 'trim-left') {
         const maxStart = dragState.origEnd - 0.15;
         const snap = findSnapTarget(Math.max(0, dragState.origStart + dt), clip.id);
         const clamped = Math.min(maxStart, snap.value);
-        setSnapGuideTime(snap.snapped ? clamped : null);
+        setSnapGuide(
+          snap.snapped
+            ? {
+                time: clamped,
+                label: formatTimelineSnapTime(clamped),
+                targetTrack: clip.trackId,
+                targetEdge: 'start',
+                movingEdge: 'start',
+              }
+            : null,
+        );
         const delta = clamped - dragState.origStart;
         const nextSrcStart = Math.max(0, dragState.origSrcStart + delta * clip.playbackSpeed);
         trimClip(clip.id, clamped, dragState.origEnd, nextSrcStart, dragState.origSrcEnd);
@@ -408,7 +447,17 @@ export function TimelinePanel() {
         const minEnd = dragState.origStart + 0.15;
         const snap = findSnapTarget(dragState.origEnd + dt, clip.id);
         const clamped = Math.max(minEnd, snap.value);
-        setSnapGuideTime(snap.snapped ? clamped : null);
+        setSnapGuide(
+          snap.snapped
+            ? {
+                time: clamped,
+                label: formatTimelineSnapTime(clamped),
+                targetTrack: clip.trackId,
+                targetEdge: 'end',
+                movingEdge: 'end',
+              }
+            : null,
+        );
         const delta = clamped - dragState.origEnd;
         const nextSrcEnd = Math.max(
           dragState.origSrcStart + 0.1,
@@ -418,9 +467,24 @@ export function TimelinePanel() {
       }
     };
 
+    let accumulatedScrollDelta = 0;
+    const autoScroller = createHorizontalEdgeAutoScroller(
+      scrollRef.current,
+      (deltaPx, clientX) => {
+        accumulatedScrollDelta += deltaPx;
+        applyPointerPosition(clientX, accumulatedScrollDelta);
+      },
+    );
+
+    const onMove = (ev: MouseEvent) => {
+      autoScroller.update(ev.clientX);
+      applyPointerPosition(ev.clientX, accumulatedScrollDelta);
+    };
+
     const onUp = () => {
+      autoScroller.stop();
       setDrag(null);
-      setSnapGuideTime(null);
+      setSnapGuide(null);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -764,6 +828,12 @@ export function TimelinePanel() {
                           key={clip.id}
                           style={{ left: `${left}px`, width: `${width}px` }}
                           onMouseDown={(e) => startClipDrag(e, clip, 'move', track)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            selectClip(clip.id);
+                            setClipMenu({ x: e.clientX, y: e.clientY, clip });
+                          }}
                           onClick={(e) => e.stopPropagation()}
                           className={`group absolute top-1 bottom-1 rounded-md border overflow-hidden cursor-grab active:cursor-grabbing ${color.fill} ${
                             isSelected
@@ -837,12 +907,16 @@ export function TimelinePanel() {
               })}
             </div>
 
-            {/* Active snap guide */}
-            {snapGuideTime !== null && (
+            {/* Active snap guide with formatted timecode pill */}
+            {snapGuide && (
               <div
-                style={{ left: `${snapGuideTime * zoom}px` }}
-                className="absolute top-0 bottom-0 w-px bg-studio-accent-soft/90 z-25 pointer-events-none"
-              />
+                style={{ left: `${snapGuide.time * zoom}px` }}
+                className="absolute top-0 bottom-0 w-px bg-studio-accent-soft z-30 pointer-events-none"
+              >
+                <div className="absolute top-0.5 -translate-x-1/2 rounded bg-studio-accent px-1.5 py-0.5 text-[9px] font-mono text-white shadow whitespace-nowrap">
+                  {snapGuide.label}
+                </div>
+              </div>
             )}
 
             {/* Playhead */}
@@ -855,6 +929,64 @@ export function TimelinePanel() {
           </div>
         </div>
       </div>
+
+      {/* Clip context menu */}
+      {clipMenu && (
+        <div
+          style={{ left: `${clipMenu.x}px`, top: `${clipMenu.y}px` }}
+          className="fixed z-50 w-44 rounded-lg bg-studio-elevated border border-studio-border-strong shadow-2xl py-1 text-xs"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            onClick={() => {
+              selectClip(clipMenu.clip.id);
+              splitAtPlayhead();
+              setClipMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-studio-surface flex items-center gap-2"
+          >
+            <Scissors className="w-3.5 h-3.5 text-studio-secondary" />
+            Split at playhead
+          </button>
+          <button
+            onClick={() => {
+              selectClip(clipMenu.clip.id);
+              duplicateSelectedClip();
+              setClipMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-studio-surface flex items-center gap-2"
+          >
+            <Copy className="w-3.5 h-3.5 text-studio-secondary" />
+            Duplicate clip
+          </button>
+          <button
+            onClick={() => {
+              toggleMuteClip(clipMenu.clip.id);
+              setClipMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-studio-surface flex items-center gap-2"
+          >
+            {clipMenu.clip.muted ? (
+              <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            {clipMenu.clip.muted ? 'Unmute clip' : 'Mute clip'}
+          </button>
+          <div className="my-1 border-t border-studio-border" />
+          <button
+            onClick={() => {
+              selectClip(clipMenu.clip.id);
+              deleteSelectedClips();
+              setClipMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-red-500/15 text-red-300 flex items-center gap-2"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete clip
+          </button>
+        </div>
+      )}
     </section>
   );
 }

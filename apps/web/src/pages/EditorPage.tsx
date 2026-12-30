@@ -25,6 +25,7 @@ import { TimelinePanel } from '../components/editor/TimelinePanel';
 import { InspectorPanel } from '../components/editor/InspectorPanel';
 import { ExportModal } from '../components/editor/ExportModal';
 import { PanelButton, ResizeHandle } from '../components/ui/StudioPrimitives';
+import { computeWorkspaceLayout, type WorkspaceLayoutPreferences } from '../lib/workspaceLayout';
 
 const LAYOUT_STORAGE_KEY = 'cutcraft_workspace_layout_v1';
 
@@ -94,8 +95,24 @@ export function EditorPage() {
   } = useTimelineStore();
 
   const [layout, setLayout] = useState<WorkspaceLayout>(loadLayout);
+  const [viewport, setViewport] = useState({ width: window.innerWidth, height: window.innerHeight });
   const [resizingAxis, setResizingAxis] = useState<'left' | 'right' | 'timeline' | null>(null);
   const [showExport, setShowExport] = useState(false);
+
+  useEffect(() => {
+    const onResize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const prefs: WorkspaceLayoutPreferences = {
+    media: layout.leftWidth,
+    inspector: layout.rightWidth,
+    timeline: layout.timelineHeight,
+    leftCollapsed: layout.leftCollapsed,
+    rightCollapsed: layout.rightCollapsed,
+  };
+  const computed = computeWorkspaceLayout(viewport.width, viewport.height, prefs);
 
   useEffect(() => {
     try {
@@ -374,7 +391,7 @@ export function EditorPage() {
         {!layout.leftCollapsed && (
           <>
             <div
-              style={{ width: `${layout.leftWidth}px` }}
+              style={{ width: `${computed.leftWidth}px` }}
               className="shrink-0 min-h-0 min-w-0 overflow-hidden flex"
             >
               <MediaPanel />
@@ -382,8 +399,25 @@ export function EditorPage() {
             <ResizeHandle
               orientation="vertical"
               active={resizingAxis === 'left'}
+              valueNow={computed.leftWidth}
+              valueMin={computed.leftBounds.min}
+              valueMax={computed.leftBounds.max}
               onMouseDown={startResize('left')}
-              title="Drag to resize media panel"
+              onDoubleClick={() => setLayout((prev) => ({ ...prev, leftWidth: DEFAULT_LAYOUT.leftWidth }))}
+              onKeyboardStep={(delta) =>
+                setLayout((prev) => ({
+                  ...prev,
+                  leftWidth:
+                    delta === 'reset'
+                      ? DEFAULT_LAYOUT.leftWidth
+                      : delta === 'min'
+                        ? computed.leftBounds.min
+                        : delta === 'max'
+                          ? computed.leftBounds.max
+                          : clamp(computed.leftWidth + delta, computed.leftBounds.min, computed.leftBounds.max),
+                }))
+              }
+              title="Drag or use arrow keys to resize media panel (double-click to reset)"
             />
           </>
         )}
@@ -397,11 +431,28 @@ export function EditorPage() {
             <ResizeHandle
               orientation="vertical"
               active={resizingAxis === 'right'}
+              valueNow={computed.rightWidth}
+              valueMin={computed.rightBounds.min}
+              valueMax={computed.rightBounds.max}
               onMouseDown={startResize('right')}
-              title="Drag to resize inspector panel"
+              onDoubleClick={() => setLayout((prev) => ({ ...prev, rightWidth: DEFAULT_LAYOUT.rightWidth }))}
+              onKeyboardStep={(delta) =>
+                setLayout((prev) => ({
+                  ...prev,
+                  rightWidth:
+                    delta === 'reset'
+                      ? DEFAULT_LAYOUT.rightWidth
+                      : delta === 'min'
+                        ? computed.rightBounds.min
+                        : delta === 'max'
+                          ? computed.rightBounds.max
+                          : clamp(computed.rightWidth - delta, computed.rightBounds.min, computed.rightBounds.max),
+                }))
+              }
+              title="Drag or use arrow keys to resize inspector panel (double-click to reset)"
             />
             <div
-              style={{ width: `${layout.rightWidth}px` }}
+              style={{ width: `${computed.rightWidth}px` }}
               className="shrink-0 min-h-0 min-w-0 overflow-hidden flex"
             >
               <InspectorPanel />
@@ -413,13 +464,30 @@ export function EditorPage() {
       <ResizeHandle
         orientation="horizontal"
         active={resizingAxis === 'timeline'}
+        valueNow={computed.timelineHeight}
+        valueMin={computed.timelineBounds.min}
+        valueMax={computed.timelineBounds.max}
         onMouseDown={startResize('timeline')}
-        title="Drag to resize timeline height"
+        onDoubleClick={() => setLayout((prev) => ({ ...prev, timelineHeight: DEFAULT_LAYOUT.timelineHeight }))}
+        onKeyboardStep={(delta) =>
+          setLayout((prev) => ({
+            ...prev,
+            timelineHeight:
+              delta === 'reset'
+                ? DEFAULT_LAYOUT.timelineHeight
+                : delta === 'min'
+                  ? computed.timelineBounds.min
+                  : delta === 'max'
+                    ? computed.timelineBounds.max
+                    : clamp(computed.timelineHeight - delta, computed.timelineBounds.min, computed.timelineBounds.max),
+          }))
+        }
+        title="Drag or use arrow keys to resize timeline height (double-click to reset)"
       />
 
       {/* Bottom Multi-Track Timeline */}
       <div
-        style={{ height: `${layout.timelineHeight}px` }}
+        style={{ height: `${computed.timelineHeight}px` }}
         className="shrink-0 min-h-0 min-w-0 overflow-hidden flex"
       >
         <TimelinePanel />
