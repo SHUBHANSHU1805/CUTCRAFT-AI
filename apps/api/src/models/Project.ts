@@ -11,6 +11,7 @@ export interface IProject extends Document {
   aspectRatio: AspectRatio;
   activeSequenceId: string | null;
   revision: number;
+  activeVersionRevision: number | null;
   duration: number;
   processingStatus: ProcessingStatus;
   thumbnailKey: string | null;
@@ -31,6 +32,7 @@ const ProjectSchema = new Schema<IProject>(
     aspectRatio: { type: String, enum: ['16:9', '9:16', '1:1', '4:5'], default: '16:9' },
     activeSequenceId: { type: String, default: null },
     revision: { type: Number, required: true, default: 0 },
+    activeVersionRevision: { type: Number, default: null },
     duration: { type: Number, required: true, default: 0 },
     processingStatus: {
       type: String,

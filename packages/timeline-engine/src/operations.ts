@@ -4,12 +4,14 @@ import {
   type Clip,
   type EditOperation,
   type SequenceState,
+  type Track,
 } from '@cutcraft/shared';
 import { computeSequenceDuration, mapTimelineToSourceTime, roundTime } from './time.js';
 
 export interface OperationResult {
   state: SequenceState;
   inverse: EditOperation[];
+  requiresSnapshot: boolean;
   affectedClipIds: string[];
 }
 
@@ -22,6 +24,8 @@ export class TimelineValidationError extends Error {
     this.name = 'TimelineValidationError';
   }
 }
+
+const SPEED_DURATION_TOLERANCE_SEC = 0.2;
 
 function cloneState(state: SequenceState): SequenceState {
   return {
@@ -46,6 +50,12 @@ function cloneState(state: SequenceState): SequenceState {
   };
 }
 
+function assertFiniteNonNegative(value: number, label: string): void {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new TimelineValidationError(`${label} must be a finite non-negative number.`, 'INVALID_TIMESTAMP');
+  }
+}
+
 function assertClipExists(state: SequenceState, clipId: string): Clip {
   const clip = state.clips.find((c) => c.id === clipId);
   if (!clip) {
@@ -54,7 +64,7 @@ function assertClipExists(state: SequenceState, clipId: string): Clip {
   return clip;
 }
 
-function assertTrackExists(state: SequenceState, trackId: string): void {
+function assertTrackExists(state: SequenceState, trackId: string): Track {
   const track = state.tracks.find((t) => t.id === trackId);
   if (!track) {
     throw new TimelineValidationError(`Track "${trackId}" does not exist.`, 'TRACK_NOT_FOUND');
@@ -62,9 +72,15 @@ function assertTrackExists(state: SequenceState, trackId: string): void {
   if (track.locked) {
     throw new TimelineValidationError(`Track "${track.name}" is locked.`, 'TRACK_LOCKED');
   }
+  return track;
 }
 
-function validateClipBounds(clip: Clip): void {
+function validateClipBounds(clip: Clip, track?: Track): void {
+  assertFiniteNonNegative(clip.timelineStart, `Clip "${clip.id}" timelineStart`);
+  assertFiniteNonNegative(clip.timelineEnd, `Clip "${clip.id}" timelineEnd`);
+  assertFiniteNonNegative(clip.sourceStart, `Clip "${clip.id}" sourceStart`);
+  assertFiniteNonNegative(clip.sourceEnd, `Clip "${clip.id}" sourceEnd`);
+
   if (clip.timelineEnd <= clip.timelineStart) {
     throw new TimelineValidationError(
       `Clip "${clip.id}" timelineEnd must be greater than timelineStart.`,
@@ -77,12 +93,45 @@ function validateClipBounds(clip: Clip): void {
       'INVALID_SOURCE_BOUNDS',
     );
   }
+
+  // Enforce speed/duration invariant for timed media clips (skip static image & caption clips)
+  const isTimedMedia =
+    track &&
+    (track.type === 'video' || track.type === 'audio') &&
+    clip.sourceEnd > clip.sourceStart &&
+    clip.playbackSpeed > 0;
+
+  if (isTimedMedia) {
+    const expectedTlDur = (clip.sourceEnd - clip.sourceStart) / clip.playbackSpeed;
+    const actualTlDur = clip.timelineEnd - clip.timelineStart;
+    if (Math.abs(expectedTlDur - actualTlDur) > SPEED_DURATION_TOLERANCE_SEC) {
+      throw new TimelineValidationError(
+        `Clip "${clip.id}" violates speed invariant: expected timeline duration ${expectedTlDur.toFixed(2)}s, got ${actualTlDur.toFixed(2)}s.`,
+        'SPEED_DURATION_MISMATCH',
+      );
+    }
+  }
+}
+
+function makeUniqueClipId(baseId: string, usedIds: Set<string>): string {
+  if (!usedIds.has(baseId)) {
+    usedIds.add(baseId);
+    return baseId;
+  }
+  let counter = 1;
+  while (usedIds.has(`${baseId}_cut_${counter}`)) {
+    counter += 1;
+  }
+  const unique = `${baseId}_cut_${counter}`;
+  usedIds.add(unique);
+  return unique;
 }
 
 /**
  * Validates and applies a single structured EditOperation to a SequenceState.
  * Pure function: never mutates the input state.
- * Returns the new state plus deterministic inverse operations for Undo/Redo.
+ * Returns the new state, inverse operations, and `requiresSnapshot` flag for operations
+ * that must be reversed via snapshot restoration inside mixed batches.
  */
 export function applyOperation(
   inputState: SequenceState,
@@ -99,6 +148,7 @@ export function applyOperation(
   const op = parsed.data;
   const state = cloneState(inputState);
   let inverse: EditOperation[] = [];
+  let requiresSnapshot = false;
   let affectedClipIds: string[] = [];
 
   switch (op.type) {
@@ -108,8 +158,8 @@ export function applyOperation(
       }
       state.tracks.push({ ...op.track });
       state.tracks.sort((a, b) => a.order - b.order);
-      // Track removal is handled via snapshot restoration for safety
       inverse = [];
+      requiresSnapshot = true;
       break;
     }
 
@@ -117,8 +167,8 @@ export function applyOperation(
     case 'ADD_BROLL':
     case 'ADD_IMAGE':
     case 'ADD_AUDIO': {
-      assertTrackExists(state, op.clip.trackId);
-      validateClipBounds(op.clip);
+      const track = assertTrackExists(state, op.clip.trackId);
+      validateClipBounds(op.clip, track);
       if (state.clips.some((c) => c.id === op.clip.id)) {
         throw new TimelineValidationError(`Clip "${op.clip.id}" already exists.`, 'DUPLICATE_CLIP');
       }
@@ -139,13 +189,13 @@ export function applyOperation(
 
     case 'TRIM_CLIP': {
       const clip = assertClipExists(state, op.clipId);
-      assertTrackExists(state, clip.trackId);
+      const track = assertTrackExists(state, clip.trackId);
       const prev = { ...clip };
       clip.timelineStart = roundTime(op.newTimelineStart);
       clip.timelineEnd = roundTime(op.newTimelineEnd);
       clip.sourceStart = roundTime(op.newSourceStart);
       clip.sourceEnd = roundTime(op.newSourceEnd);
-      validateClipBounds(clip);
+      validateClipBounds(clip, track);
       inverse = [
         {
           type: 'TRIM_CLIP',
@@ -164,6 +214,7 @@ export function applyOperation(
       const clip = assertClipExists(state, op.clipId);
       assertTrackExists(state, clip.trackId);
       const splitTime = roundTime(op.splitTime);
+      assertFiniteNonNegative(splitTime, 'Split time');
       if (splitTime <= clip.timelineStart + 0.01 || splitTime >= clip.timelineEnd - 0.01) {
         throw new TimelineValidationError(
           `Split time ${splitTime}s must lie strictly within clip bounds (${clip.timelineStart}s - ${clip.timelineEnd}s).`,
@@ -177,7 +228,11 @@ export function applyOperation(
       if (sourceSplit === null) {
         throw new TimelineValidationError('Failed to map split time to source bounds.');
       }
-      const original = { ...clip };
+      const original = {
+        ...clip,
+        transitionIn: clip.transitionIn ? { ...clip.transitionIn } : null,
+        transitionOut: clip.transitionOut ? { ...clip.transitionOut } : null,
+      };
       const rightClip: Clip = {
         ...clip,
         id: op.newClipId,
@@ -201,6 +256,12 @@ export function applyOperation(
           newSourceStart: original.sourceStart,
           newSourceEnd: original.sourceEnd,
         },
+        {
+          type: 'ADD_TRANSITION',
+          clipId: clip.id,
+          edge: 'out',
+          transition: original.transitionOut,
+        },
       ];
       affectedClipIds = [clip.id, rightClip.id];
       break;
@@ -210,6 +271,7 @@ export function applyOperation(
       const clip = assertClipExists(state, op.clipId);
       assertTrackExists(state, clip.trackId);
       assertTrackExists(state, op.targetTrackId);
+      assertFiniteNonNegative(op.newTimelineStart, 'newTimelineStart');
       const prevTrackId = clip.trackId;
       const prevStart = clip.timelineStart;
       const duration = roundTime(clip.timelineEnd - clip.timelineStart);
@@ -301,11 +363,14 @@ export function applyOperation(
       assertTrackExists(state, clip.trackId);
       const existingIdx = clip.effects.findIndex((e) => e.id === op.effect.id);
       if (existingIdx >= 0) {
+        const prevEffect = { ...clip.effects[existingIdx], params: { ...clip.effects[existingIdx].params } };
         clip.effects[existingIdx] = { ...op.effect };
+        inverse = [{ type: 'APPLY_EFFECT', clipId: clip.id, effect: prevEffect }];
       } else {
         clip.effects.push({ ...op.effect });
+        inverse = [];
+        requiresSnapshot = true;
       }
-      inverse = [];
       affectedClipIds = [clip.id];
       break;
     }
@@ -319,12 +384,12 @@ export function applyOperation(
     }
 
     case 'ADD_CAPTIONS': {
-      assertTrackExists(state, op.trackId);
+      const track = assertTrackExists(state, op.trackId);
       const addedIds: string[] = [];
       for (const capClip of op.clips) {
-        validateClipBounds(capClip);
+        validateClipBounds(capClip, track);
         if (state.clips.some((c) => c.id === capClip.id)) {
-          throw new TimelineValidationError(`Caption clip "${capClip.id}" already exists.`);
+          throw new TimelineValidationError(`Caption clip "${capClip.id}" already exists.`, 'DUPLICATE_CLIP');
         }
         state.clips.push({ ...capClip, trackId: op.trackId });
         addedIds.push(capClip.id);
@@ -335,11 +400,21 @@ export function applyOperation(
     }
 
     case 'REMOVE_SILENCE': {
-      // Remove silent ranges and ripple-close remaining clips on unlocked tracks.
-      const sorted = [...op.ranges]
-        .filter((r) => r.end > r.start)
-        .sort((a, b) => a.start - b.start);
+      // Strictly validate all cut ranges first
+      for (const r of op.ranges) {
+        assertFiniteNonNegative(r.start, 'Silence range start');
+        assertFiniteNonNegative(r.end, 'Silence range end');
+        if (r.end <= r.start) {
+          throw new TimelineValidationError(
+            `Silence range end (${r.end}s) must be greater than start (${r.start}s).`,
+            'INVALID_SILENCE_RANGE',
+          );
+        }
+      }
 
+      // Check locked tracks BEFORE modifying any clip
+      const trackMap = new Map(state.tracks.map((t) => [t.id, t]));
+      const sorted = [...op.ranges].sort((a, b) => a.start - b.start);
       const merged: Array<{ start: number; end: number }> = [];
       for (const r of sorted) {
         const last = merged[merged.length - 1];
@@ -350,8 +425,21 @@ export function applyOperation(
         }
       }
 
+      for (const clip of state.clips) {
+        const track = trackMap.get(clip.trackId);
+        if (!track?.locked) continue;
+        const affectedByCut = merged.some((cut) => cut.start < clip.timelineEnd && cut.end > clip.timelineStart);
+        const affectedByRipple = merged.some((cut) => cut.end <= clip.timelineStart);
+        if (affectedByCut || affectedByRipple) {
+          throw new TimelineValidationError(
+            `Cannot apply REMOVE_SILENCE: locked track "${track.name}" contains clip "${clip.id}" affected by cut or ripple.`,
+            'TRACK_LOCKED',
+          );
+        }
+      }
+
       const nextClips: Clip[] = [];
-      let splitCounter = 0;
+      const usedIds = new Set<string>();
 
       for (const clip of state.clips) {
         let segments: Array<{ start: number; end: number }> = [
@@ -370,8 +458,8 @@ export function applyOperation(
           segments = updated;
         }
 
-        for (const seg of segments) {
-          if (seg.end - seg.start < 0.05) continue;
+        segments.forEach((seg, segIdx) => {
+          if (seg.end - seg.start < 0.05) return;
           const removedBefore = merged.reduce((acc, cut) => {
             if (cut.end <= seg.start) return acc + (cut.end - cut.start);
             if (cut.start < seg.start) return acc + (seg.start - cut.start);
@@ -379,8 +467,7 @@ export function applyOperation(
           }, 0);
           const srcStart = mapTimelineToSourceTime(clip, seg.start) ?? clip.sourceStart;
           const srcEnd = mapTimelineToSourceTime(clip, seg.end) ?? clip.sourceEnd;
-          const id = splitCounter === 0 ? clip.id : `${clip.id}_cut_${splitCounter}`;
-          splitCounter += 1;
+          const id = makeUniqueClipId(segIdx === 0 ? clip.id : `${clip.id}_cut_${segIdx}`, usedIds);
           nextClips.push({
             ...clip,
             id,
@@ -388,25 +475,28 @@ export function applyOperation(
             timelineEnd: roundTime(seg.end - removedBefore),
             sourceStart: srcStart,
             sourceEnd: srcEnd,
+            transitionIn: segIdx === 0 ? clip.transitionIn : null,
+            transitionOut: segIdx === segments.length - 1 ? clip.transitionOut : null,
           });
           affectedClipIds.push(id);
-        }
-        splitCounter = 0;
+        });
       }
 
       state.clips = nextClips;
       inverse = [];
+      requiresSnapshot = true;
       break;
     }
   }
 
   state.duration = computeSequenceDuration(state.clips);
-  return { state, inverse, affectedClipIds };
+  return { state, inverse, requiresSnapshot, affectedClipIds };
 }
 
 /**
  * Applies a batch of operations atomically.
  * If any operation fails validation, throws without returning a partially modified state.
+ * Sets `requiresSnapshot = true` whenever ANY operation in the batch cannot be purely inverted.
  */
 export function applyBatchOperations(
   initialState: SequenceState,
@@ -415,10 +505,14 @@ export function applyBatchOperations(
   let current = cloneState(initialState);
   const allInverses: EditOperation[] = [];
   const affected = new Set<string>();
+  let requiresSnapshot = false;
 
   for (const op of operations) {
     const result = applyOperation(current, op);
     current = result.state;
+    if (result.requiresSnapshot) {
+      requiresSnapshot = true;
+    }
     allInverses.unshift(...result.inverse);
     for (const id of result.affectedClipIds) {
       affected.add(id);
@@ -428,6 +522,7 @@ export function applyBatchOperations(
   return {
     state: current,
     inverse: allInverses,
+    requiresSnapshot,
     affectedClipIds: Array.from(affected),
   };
 }

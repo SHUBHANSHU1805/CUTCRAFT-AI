@@ -16,6 +16,7 @@ interface HistoryEntry {
   label: string;
   forward: EditOperation[];
   inverse: EditOperation[];
+  requiresSnapshot: boolean;
   prevSnapshot: SequenceState;
 }
 
@@ -76,6 +77,7 @@ interface TimelineStore {
     label: string;
     forward: EditOperation[];
     inverse: EditOperation[];
+    requiresSnapshot?: boolean;
   }) => void;
 
   undo: () => void;
@@ -180,7 +182,13 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
         sequence: res.state,
         undoStack: [
           ...undoStack.slice(-49),
-          { label, forward: [op], inverse: res.inverse, prevSnapshot: sequence },
+          {
+            label,
+            forward: [op],
+            inverse: res.inverse,
+            requiresSnapshot: res.requiresSnapshot,
+            prevSnapshot: sequence,
+          },
         ],
         redoStack: [],
         saveStatus: 'dirty',
@@ -201,7 +209,13 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
         sequence: res.state,
         undoStack: [
           ...undoStack.slice(-49),
-          { label, forward: ops, inverse: res.inverse, prevSnapshot: sequence },
+          {
+            label,
+            forward: ops,
+            inverse: res.inverse,
+            requiresSnapshot: res.requiresSnapshot,
+            prevSnapshot: sequence,
+          },
         ],
         redoStack: [],
         saveStatus: 'dirty',
@@ -403,7 +417,7 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
     scheduleAutosave();
   },
 
-  applyServerSequence: ({ sequence: nextSeq, revision, label, forward, inverse }) => {
+  applyServerSequence: ({ sequence: nextSeq, revision, label, forward, inverse, requiresSnapshot = false }) => {
     const { sequence, project, undoStack } = get();
     if (!sequence) return;
     set({
@@ -420,7 +434,7 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
         : project,
       undoStack: [
         ...undoStack.slice(-49),
-        { label, forward, inverse, prevSnapshot: sequence },
+        { label, forward, inverse, requiresSnapshot, prevSnapshot: sequence },
       ],
       redoStack: [],
       saveStatus: 'saved',
@@ -434,7 +448,7 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
     const entry = undoStack[undoStack.length - 1];
     try {
       const nextState =
-        entry.inverse.length > 0
+        !entry.requiresSnapshot && entry.inverse.length > 0
           ? applyBatchOperations(sequence, entry.inverse).state
           : entry.prevSnapshot;
       set({

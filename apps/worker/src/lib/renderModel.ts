@@ -14,6 +14,9 @@ export interface IWorkerRenderJob extends Document {
     resolution: RenderResolution;
     frameRate: number;
   };
+  timelineRevision: number;
+  timelineSnapshot: unknown | null;
+  referencedAssetIds: string[];
   outputKey: string | null;
   error: string | null;
   bullJobId: string | null;
@@ -32,6 +35,9 @@ const WorkerRenderJobSchema = new Schema<IWorkerRenderJob>(
       resolution: { type: String, default: '1080p' },
       frameRate: { type: Number, default: 30 },
     },
+    timelineRevision: { type: Number, default: 0 },
+    timelineSnapshot: { type: Schema.Types.Mixed, default: null },
+    referencedAssetIds: { type: [String], default: [] },
     outputKey: { type: String, default: null },
     error: { type: String, default: null },
     bullJobId: { type: String, default: null },

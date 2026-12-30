@@ -41,6 +41,14 @@ export interface RenderJobDTO {
 }
 
 export const REDIS_RENDER_EVENTS_CHANNEL = 'cutcraft:render-events';
+export const REDIS_RENDER_CANCEL_CHANNEL = 'cutcraft:render-cancel';
+
+export interface RenderCancelSignalPayload {
+  jobId: string;
+  projectId: string;
+  ownerId: string;
+  timestamp: string;
+}
 
 export interface RenderRealtimeEventPayload {
   event: 'render:progress' | 'render:completed' | 'job:failed';

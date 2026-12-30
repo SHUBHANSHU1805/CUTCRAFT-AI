@@ -7,6 +7,7 @@ import {
   DeleteObjectsCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListPartsCommand,
   PutBucketCorsCommand,
   S3Client,
   UploadPartCommand,
@@ -169,6 +170,37 @@ export async function signDownloadUrl(
     Key: key,
   });
   return getSignedUrl(s3Client, cmd, { expiresIn: expiresInSeconds });
+}
+
+export async function listUploadedParts(
+  key: string,
+  s3UploadId: string,
+): Promise<Array<{ partNumber: number; etag: string; size: number }>> {
+  const parts: Array<{ partNumber: number; etag: string; size: number }> = [];
+  let marker: string | undefined;
+
+  do {
+    const res = await s3Client.send(
+      new ListPartsCommand({
+        Bucket: BUCKET,
+        Key: key,
+        UploadId: s3UploadId,
+        PartNumberMarker: marker,
+      }),
+    );
+    for (const part of res.Parts ?? []) {
+      if (part.PartNumber && part.ETag) {
+        parts.push({
+          partNumber: part.PartNumber,
+          etag: part.ETag.replace(/^"|"$/g, ''),
+          size: part.Size ?? 0,
+        });
+      }
+    }
+    marker = res.IsTruncated ? res.NextPartNumberMarker : undefined;
+  } while (marker);
+
+  return parts.sort((a, b) => a.partNumber - b.partNumber);
 }
 
 export async function deleteObjects(keys: string[]): Promise<void> {

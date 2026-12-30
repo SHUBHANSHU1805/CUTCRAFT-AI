@@ -15,7 +15,7 @@ import {
   type AssetStatusDTO,
   type PreviewUrlResponseDTO,
 } from '@cutcraft/shared';
-import { AssetModel, ProjectModel, UploadSessionModel, type IAsset } from '../models/index.js';
+import { AssetModel, ProjectModel, RenderJobModel, UploadSessionModel, type IAsset } from '../models/index.js';
 import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -26,6 +26,7 @@ import {
   completeMultipartUpload,
   deleteObjects,
   initiateMultipartUpload,
+  listUploadedParts,
   signDownloadUrl,
   signMultipartPartUrl,
   verifyObjectExists,
@@ -227,6 +228,41 @@ assetsRouter.post('/upload/:uploadId/part-url', uploadRateLimiter, async (req, r
         partNumber,
         url,
         expiresInSeconds: env.S3_PRESIGN_EXPIRES_SECONDS,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// 2b. List Already-Uploaded Parts (Resumable Recovery)
+// ==========================================
+assetsRouter.get('/upload/:uploadId/parts', async (req, res, next) => {
+  try {
+    const session = await UploadSessionModel.findOne({
+      uploadId: req.params.uploadId,
+      ownerId: req.auth!.userId,
+    });
+    if (!session) {
+      throw new AppError(404, 'UPLOAD_SESSION_NOT_FOUND', 'Upload session not found');
+    }
+    if (session.status !== 'active' || session.expiresAt.getTime() < Date.now()) {
+      throw new AppError(409, 'UPLOAD_SESSION_EXPIRED', 'Upload session is expired or no longer active');
+    }
+
+    assertKeyOwnership(session.storageKey, req.auth!.userId);
+    const parts = await listUploadedParts(session.storageKey, session.s3UploadId);
+
+    res.json({
+      success: true,
+      data: {
+        uploadId: session.uploadId,
+        assetId: session.assetId.toString(),
+        partSizeBytes: session.partSizeBytes,
+        totalParts: session.totalParts,
+        expiresAt: session.expiresAt.toISOString(),
+        parts,
       },
     });
   } catch (err) {
@@ -539,6 +575,20 @@ assetsRouter.post('/:assetId/retry', async (req, res, next) => {
 assetsRouter.delete('/:assetId', async (req, res, next) => {
   try {
     const asset = await getOwnedAsset(req.params.assetId, req.auth!.userId);
+
+    const activeRender = await RenderJobModel.exists({
+      userId: req.auth!.userId,
+      status: { $in: ['queued', 'processing'] },
+      referencedAssetIds: asset._id.toString(),
+    });
+    if (activeRender) {
+      throw new AppError(
+        409,
+        'ASSET_IN_USE_BY_RENDER',
+        'This asset is currently used by an active render job. Cancel or wait for the render to finish before deleting.',
+      );
+    }
+
     asset.processingState = 'DELETING';
     await asset.save();
 

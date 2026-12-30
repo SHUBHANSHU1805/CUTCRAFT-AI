@@ -6,19 +6,12 @@ import {
   SocketEvents,
   describeEditOperation,
   type AISessionDTO,
-  type Clip,
   type EditOperation,
-  type SequenceState,
-  type Track,
 } from '@cutcraft/shared';
 import { applyBatchOperations } from '@cutcraft/timeline-engine';
 import {
   AISessionModel,
-  ClipModel,
-  EditOperationLogModel,
   ProjectModel,
-  SequenceModel,
-  TrackModel,
   type IAISession,
   type IProject,
 } from '../models/index.js';
@@ -27,6 +20,11 @@ import { requireAuth } from '../middleware/auth.js';
 import { resolveLLMProvider } from '../lib/ai/provider.js';
 import { generateEditPlan } from '../lib/ai/planner.js';
 import { emitProjectEvent } from '../socket.js';
+import { authorizeTimelineAssets } from '../lib/timelineAuth.js';
+import {
+  commitTimelineStateAtomic,
+  loadCommittedSequenceState,
+} from '../lib/timelinePersistence.js';
 
 export const aiRouter = Router({ mergeParams: true });
 aiRouter.use(requireAuth);
@@ -44,69 +42,6 @@ async function getOwnedProject(projectId: string, ownerId: string): Promise<IPro
     throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
   }
   return project;
-}
-
-async function loadSequenceState(project: IProject): Promise<SequenceState> {
-  if (!project.activeSequenceId) {
-    throw new AppError(400, 'NO_SEQUENCE', 'Project has no active sequence');
-  }
-  const [seqDoc, trackDocs, clipDocs] = await Promise.all([
-    SequenceModel.findOne({ sequenceId: project.activeSequenceId, projectId: project._id }).lean(),
-    TrackModel.find({ sequenceId: project.activeSequenceId, projectId: project._id }).sort({ order: 1 }).lean(),
-    ClipModel.find({ sequenceId: project.activeSequenceId, projectId: project._id }).sort({ timelineStart: 1 }).lean(),
-  ]);
-  if (!seqDoc) {
-    throw new AppError(404, 'SEQUENCE_NOT_FOUND', 'Active sequence not found');
-  }
-  const tracks: Track[] = trackDocs.map((t) => ({
-    id: t.trackId,
-    type: t.type,
-    name: t.name,
-    order: t.order,
-    muted: Boolean(t.muted),
-    locked: Boolean(t.locked),
-    visible: t.visible !== false,
-    volume: typeof t.volume === 'number' ? t.volume : 1,
-  }));
-  const clips: Clip[] = clipDocs.map((c) => ({
-    id: c.clipId,
-    assetId: c.assetId ?? null,
-    trackId: c.trackId,
-    label: c.label ?? 'Clip',
-    timelineStart: c.timelineStart,
-    timelineEnd: c.timelineEnd,
-    sourceStart: c.sourceStart,
-    sourceEnd: c.sourceEnd,
-    playbackSpeed: typeof c.playbackSpeed === 'number' ? c.playbackSpeed : 1,
-    volume: typeof c.volume === 'number' ? c.volume : 1,
-    muted: Boolean(c.muted),
-    enabled: c.enabled !== false,
-    transform: {
-      x: 0,
-      y: 0,
-      scale: 1,
-      rotation: 0,
-      opacity: 1,
-      cropX: 0.5,
-      cropY: 0.5,
-      ...(typeof c.transform === 'object' && c.transform ? (c.transform as Record<string, unknown>) : {}),
-    },
-    effects: Array.isArray(c.effects) ? (c.effects as Clip['effects']) : [],
-    keyframes: Array.isArray(c.keyframes) ? (c.keyframes as Clip['keyframes']) : [],
-    transitionIn: (c.transitionIn as Clip['transitionIn']) ?? null,
-    transitionOut: (c.transitionOut as Clip['transitionOut']) ?? null,
-    captionData: (c.captionData as Clip['captionData']) ?? null,
-  }));
-  return {
-    id: seqDoc.sequenceId,
-    name: seqDoc.name,
-    aspectRatio: seqDoc.aspectRatio,
-    resolution: seqDoc.resolution,
-    frameRate: seqDoc.frameRate,
-    duration: seqDoc.duration,
-    tracks,
-    clips,
-  };
 }
 
 function toSessionDTO(session: IAISession): AISessionDTO {
@@ -151,7 +86,7 @@ aiRouter.post('/plan', async (req, res, next) => {
       );
     }
 
-    const sequence = await loadSequenceState(project);
+    const sequence = await loadCommittedSequenceState(project);
     const plan = await generateEditPlan(provider, prompt, sequence);
 
     const session = await AISessionModel.create({
@@ -177,134 +112,99 @@ aiRouter.post('/plan', async (req, res, next) => {
 
 // POST /api/v1/projects/:id/ai/execute
 aiRouter.post('/execute', async (req, res, next) => {
+  let claimedSessionId: string | null = null;
   try {
     const project = await getOwnedProject(paramId(req), req.auth!.userId);
     const input = AIExecuteRequestSchema.parse(req.body);
-
-    if (project.revision !== input.baseRevision) {
-      throw new AppError(
-        409,
-        'REVISION_CONFLICT',
-        `Timeline has changed since this plan was generated (current rev ${project.revision}, plan rev ${input.baseRevision}). Regenerate the plan before applying.`,
-      );
-    }
 
     if (!mongoose.isValidObjectId(input.sessionId)) {
       throw new AppError(400, 'INVALID_ID', 'Invalid AI session identifier');
     }
 
-    const session = await AISessionModel.findOne({
-      _id: input.sessionId,
-      projectId: project._id,
-      userId: req.auth!.userId,
-    });
+    // Atomically claim the AI session to prevent concurrent double-execution
+    const session = await AISessionModel.findOneAndUpdate(
+      {
+        _id: input.sessionId,
+        projectId: project._id,
+        userId: req.auth!.userId,
+        status: 'planned',
+      },
+      { $set: { status: 'approved' } },
+      { new: true },
+    );
+
     if (!session) {
-      throw new AppError(404, 'AI_SESSION_NOT_FOUND', 'AI session not found');
+      const existing = await AISessionModel.findOne({
+        _id: input.sessionId,
+        projectId: project._id,
+        userId: req.auth!.userId,
+      }).lean();
+      if (!existing) {
+        throw new AppError(404, 'AI_SESSION_NOT_FOUND', 'AI session not found');
+      }
+      throw new AppError(
+        409,
+        'DUPLICATE_AI_EXECUTION',
+        `AI plan cannot be executed because its status is "${existing.status}".`,
+      );
     }
-    if (session.status !== 'planned') {
-      throw new AppError(409, 'INVALID_SESSION_STATE', `AI plan is already "${session.status}"`);
+    claimedSessionId = session._id.toString();
+
+    // Verify BOTH caller baseRevision AND stored session.baseRevision match current project.revision
+    if (session.baseRevision !== project.revision || input.baseRevision !== project.revision) {
+      throw new AppError(
+        409,
+        'REVISION_CONFLICT',
+        `Timeline has changed since this plan was generated (current rev ${project.revision}, plan rev ${session.baseRevision}). Regenerate the plan before applying.`,
+      );
     }
 
     const allOps = session.planOperations as EditOperation[];
-    const selectedOps = input.operationIndices
-      ? input.operationIndices
-          .filter((i) => i >= 0 && i < allOps.length)
-          .map((i) => allOps[i])
-      : allOps;
+    let selectedOps: EditOperation[];
+    if (input.operationIndices) {
+      const uniqueIndices = Array.from(new Set(input.operationIndices)).sort((a, b) => a - b);
+      for (const idx of uniqueIndices) {
+        if (idx < 0 || idx >= allOps.length) {
+          throw new AppError(400, 'INVALID_OPERATION_INDEX', `Operation index ${idx} is out of range.`);
+        }
+      }
+      selectedOps = uniqueIndices.map((idx) => allOps[idx]);
+    } else {
+      selectedOps = allOps;
+    }
 
     if (selectedOps.length === 0) {
       throw new AppError(400, 'NO_OPERATIONS_SELECTED', 'Select at least one operation to apply');
     }
 
-    const currentState = await loadSequenceState(project);
+    const currentState = await loadCommittedSequenceState(project);
     const result = applyBatchOperations(currentState, selectedOps);
-    const previousRevision = project.revision;
 
-    // Persist atomically
-    await SequenceModel.updateOne(
-      { sequenceId: result.state.id, projectId: project._id },
-      {
-        $set: {
-          aspectRatio: result.state.aspectRatio,
-          resolution: result.state.resolution,
-          frameRate: result.state.frameRate,
-          duration: result.state.duration,
-        },
-      },
-    );
-    await Promise.all([
-      TrackModel.deleteMany({ sequenceId: result.state.id, projectId: project._id }),
-      ClipModel.deleteMany({ sequenceId: result.state.id, projectId: project._id }),
-    ]);
-    if (result.state.tracks.length > 0) {
-      await TrackModel.insertMany(
-        result.state.tracks.map((t, idx) => ({
-          trackId: t.id,
-          projectId: project._id,
-          sequenceId: result.state.id,
-          type: t.type,
-          name: t.name,
-          order: idx,
-          muted: t.muted,
-          locked: t.locked,
-          visible: t.visible,
-          volume: t.volume,
-        })),
-      );
-    }
-    if (result.state.clips.length > 0) {
-      await ClipModel.insertMany(
-        result.state.clips.map((c) => ({
-          clipId: c.id,
-          projectId: project._id,
-          sequenceId: result.state.id,
-          trackId: c.trackId,
-          assetId: c.assetId,
-          label: c.label,
-          timelineStart: c.timelineStart,
-          timelineEnd: c.timelineEnd,
-          sourceStart: c.sourceStart,
-          sourceEnd: c.sourceEnd,
-          playbackSpeed: c.playbackSpeed,
-          volume: c.volume,
-          muted: c.muted,
-          enabled: c.enabled,
-          transform: c.transform,
-          effects: c.effects,
-          keyframes: c.keyframes,
-          transitionIn: c.transitionIn,
-          transitionOut: c.transitionOut,
-          captionData: c.captionData,
-        })),
-      );
-    }
+    // Authorize all referenced assets in the resulting timeline
+    await authorizeTimelineAssets(result.state, req.auth!.userId);
 
-    project.aspectRatio = result.state.aspectRatio;
-    project.resolution = result.state.resolution;
-    project.duration = result.state.duration;
-    project.revision += 1;
-    await project.save();
+    // Commit atomically via CAS snapshot
+    const committed = await commitTimelineStateAtomic({
+      project,
+      ownerId: req.auth!.userId,
+      baseRevision: session.baseRevision,
+      state: result.state,
+      actorType: 'ai',
+      operationType: 'AI_PLAN_EXECUTE',
+      label: `AI: ${session.summary}`,
+      payload: { prompt: session.prompt, summary: session.summary, operations: selectedOps },
+      inversePayload: result.inverse,
+      reversible: result.inverse.length > 0 && !result.requiresSnapshot,
+      aiPlanId: session._id.toString(),
+    });
 
     session.status = 'executed';
     await session.save();
-
-    await EditOperationLogModel.create({
-      projectId: project._id,
-      sequenceId: result.state.id,
-      actorType: 'ai',
-      actorId: req.auth!.userId,
-      aiPlanId: session._id.toString(),
-      operationType: 'AI_PLAN_EXECUTE',
-      payload: { prompt: session.prompt, summary: session.summary, operations: selectedOps },
-      inversePayload: result.inverse,
-      previousRevision,
-      newRevision: project.revision,
-      reversible: result.inverse.length > 0,
-    });
+    claimedSessionId = null;
 
     emitProjectEvent(project._id.toString(), SocketEvents.TIMELINE_UPDATED, {
       projectId: project._id.toString(),
-      revision: project.revision,
+      revision: committed.revision,
       sequenceId: result.state.id,
       affectedClipIds: result.affectedClipIds,
       actorType: 'ai',
@@ -316,13 +216,20 @@ aiRouter.post('/execute', async (req, res, next) => {
       success: true,
       data: {
         session: toSessionDTO(session),
-        revision: project.revision,
+        revision: committed.revision,
         sequence: result.state,
         inverse: result.inverse,
+        requiresSnapshot: result.requiresSnapshot,
         affectedClipIds: result.affectedClipIds,
       },
     });
   } catch (err) {
+    if (claimedSessionId) {
+      await AISessionModel.updateOne(
+        { _id: claimedSessionId, status: 'approved' },
+        { $set: { status: 'planned' } },
+      ).catch(() => undefined);
+    }
     next(err);
   }
 });
@@ -335,16 +242,19 @@ aiRouter.post('/:sessionId/reject', async (req, res, next) => {
     if (!mongoose.isValidObjectId(sessionId)) {
       throw new AppError(400, 'INVALID_ID', 'Invalid AI session identifier');
     }
-    const session = await AISessionModel.findOne({
-      _id: sessionId,
-      projectId: project._id,
-      userId: req.auth!.userId,
-    });
+    const session = await AISessionModel.findOneAndUpdate(
+      {
+        _id: sessionId,
+        projectId: project._id,
+        userId: req.auth!.userId,
+        status: 'planned',
+      },
+      { $set: { status: 'rejected' } },
+      { new: true },
+    );
     if (!session) {
-      throw new AppError(404, 'AI_SESSION_NOT_FOUND', 'AI session not found');
+      throw new AppError(404, 'AI_SESSION_NOT_FOUND', 'Planned AI session not found');
     }
-    session.status = 'rejected';
-    await session.save();
     res.json({ success: true, data: toSessionDTO(session) });
   } catch (err) {
     next(err);

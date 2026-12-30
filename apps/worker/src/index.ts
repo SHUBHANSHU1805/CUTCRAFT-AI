@@ -2,10 +2,10 @@ import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import { Redis } from 'ioredis';
 import { Queue, Worker } from 'bullmq';
-import { QueueName } from '@cutcraft/shared';
+import { QueueName, REDIS_RENDER_CANCEL_CHANNEL, type RenderCancelSignalPayload } from '@cutcraft/shared';
 import { createMediaIngestionProcessor } from './processors/mediaIngestion.js';
 import { processProxyGeneration } from './processors/proxyGeneration.js';
-import { processVideoRendering } from './processors/videoRendering.js';
+import { cancelActiveRender, processVideoRendering } from './processors/videoRendering.js';
 import { closeEventPublisher } from './lib/events.js';
 
 dotenv.config({ path: '../../.env' });
@@ -35,6 +35,19 @@ async function bootstrap() {
 
   const connection = new Redis(REDIS_URL, { maxRetriesPerRequest: null });
   connection.on('error', (err) => log('warn', 'Redis error', { error: err.message }));
+
+  const cancelSubscriber = new Redis(REDIS_URL, { maxRetriesPerRequest: null });
+  cancelSubscriber.on('error', (err) => log('warn', 'Redis cancel subscriber error', { error: err.message }));
+  await cancelSubscriber.subscribe(REDIS_RENDER_CANCEL_CHANNEL);
+  cancelSubscriber.on('message', (_channel, message) => {
+    try {
+      const payload = JSON.parse(message) as RenderCancelSignalPayload;
+      const killed = cancelActiveRender(payload.jobId);
+      log('info', 'Received render cancel signal', { jobId: payload.jobId, killed });
+    } catch {
+      // Ignore malformed signal
+    }
+  });
 
   const proxyQueue = new Queue(QueueName.PROXY_GENERATION, {
     connection,
@@ -94,6 +107,7 @@ async function bootstrap() {
       renderWorker.close(),
       proxyQueue.close(),
       closeEventPublisher(),
+      cancelSubscriber.quit().catch(() => undefined),
       connection.quit().catch(() => undefined),
       mongoose.disconnect(),
     ]);

@@ -65,6 +65,7 @@ describe('timeline-engine', () => {
     });
 
     assert.equal(split.state.clips.length, 2);
+    assert.equal(split.requiresSnapshot, false);
     const left = split.state.clips.find((c) => c.id === 'c_1')!;
     const right = split.state.clips.find((c) => c.id === 'c_2')!;
     assert.equal(left.timelineEnd, 8);
@@ -96,8 +97,67 @@ describe('timeline-engine', () => {
         { type: 'DELETE_CLIP', clipId: 'does_not_exist' },
       ]),
     );
-    // Original state must remain untouched
     assert.equal(seq.aspectRatio, '16:9');
     assert.equal(seq.clips.length, 1);
+  });
+
+  it('rejects REMOVE_SILENCE when a locked track is affected', () => {
+    const seq = createBaseSequence();
+    seq.tracks[0].locked = true;
+    assert.throws(
+      () =>
+        applyOperation(seq, {
+          type: 'REMOVE_SILENCE',
+          ranges: [{ start: 2, end: 5 }],
+        }),
+      (err: unknown) => err instanceof TimelineValidationError && err.code === 'TRACK_LOCKED',
+    );
+  });
+
+  it('merges overlapping REMOVE_SILENCE cuts, prevents ID collisions, and marks requiresSnapshot', () => {
+    const seq = createBaseSequence();
+    const res = applyOperation(seq, {
+      type: 'REMOVE_SILENCE',
+      ranges: [
+        { start: 2, end: 5 },
+        { start: 4, end: 7 }, // overlaps first cut
+        { start: 12, end: 14 },
+      ],
+    });
+    assert.equal(res.requiresSnapshot, true);
+    assert.equal(res.state.clips.length, 3);
+    const ids = new Set(res.state.clips.map((c) => c.id));
+    assert.equal(ids.size, 3);
+    // Removed 5s (2..7) + 2s (12..14) = 7s => 20s -> 13s
+    assert.equal(res.state.duration, 13);
+  });
+
+  it('flags requiresSnapshot for mixed batches containing ADD_TRACK or new APPLY_EFFECT', () => {
+    const seq = createBaseSequence();
+    const res = applyBatchOperations(seq, [
+      { type: 'CHANGE_ASPECT_RATIO', aspectRatio: '9:16' },
+      {
+        type: 'APPLY_EFFECT',
+        clipId: 'c_1',
+        effect: { id: 'fx_1', type: 'blur', enabled: true, params: { amount: 4 } },
+      },
+    ]);
+    assert.equal(res.requiresSnapshot, true);
+  });
+
+  it('enforces playback speed/duration invariant on TRIM_CLIP', () => {
+    const seq = createBaseSequence();
+    assert.throws(
+      () =>
+        applyOperation(seq, {
+          type: 'TRIM_CLIP',
+          clipId: 'c_1',
+          newTimelineStart: 0,
+          newTimelineEnd: 10,
+          newSourceStart: 5,
+          newSourceEnd: 25, // 20s source at 1x != 10s timeline
+        }),
+      (err: unknown) => err instanceof TimelineValidationError && err.code === 'SPEED_DURATION_MISMATCH',
+    );
   });
 });

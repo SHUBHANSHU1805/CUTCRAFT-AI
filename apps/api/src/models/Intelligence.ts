@@ -184,6 +184,9 @@ export interface IRenderJob extends Document {
     resolution: '720p' | '1080p';
     frameRate: number;
   };
+  timelineRevision: number;
+  timelineSnapshot: unknown | null;
+  referencedAssetIds: string[];
   outputKey: string | null;
   error: string | null;
   bullJobId: string | null;
@@ -207,6 +210,9 @@ const RenderJobSchema = new Schema<IRenderJob>(
       resolution: { type: String, enum: ['720p', '1080p'], default: '1080p' },
       frameRate: { type: Number, default: 30 },
     },
+    timelineRevision: { type: Number, default: 0 },
+    timelineSnapshot: { type: Schema.Types.Mixed, default: null },
+    referencedAssetIds: { type: [String], default: [], index: true },
     outputKey: { type: String, default: null },
     error: { type: String, default: null },
     bullJobId: { type: String, default: null },

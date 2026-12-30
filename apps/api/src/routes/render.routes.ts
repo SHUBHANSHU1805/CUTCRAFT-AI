@@ -1,19 +1,36 @@
 import mongoose from 'mongoose';
 import { Router } from 'express';
-import { CreateRenderJobSchema, type RenderJobDTO } from '@cutcraft/shared';
-import { ClipModel, ProjectModel, RenderJobModel, type IRenderJob } from '../models/index.js';
+import { Redis } from 'ioredis';
+import {
+  CreateRenderJobSchema,
+  REDIS_RENDER_CANCEL_CHANNEL,
+  type RenderCancelSignalPayload,
+  type RenderJobDTO,
+} from '@cutcraft/shared';
+import { ProjectModel, RenderJobModel, type IRenderJob } from '../models/index.js';
+import { env } from '../config/env.js';
 import { AppError } from '../lib/errors.js';
 import { requireAuth } from '../middleware/auth.js';
 import { enqueueVideoRender, getVideoRenderingQueue } from '../lib/queues.js';
 import { signDownloadUrl } from '../lib/storage.js';
 import { emitRenderEvent } from '../socket.js';
 import { logger } from '../lib/logger.js';
+import { authorizeTimelineAssets } from '../lib/timelineAuth.js';
+import { loadCommittedSequenceState } from '../lib/timelinePersistence.js';
 
 export const projectRenderRouter = Router({ mergeParams: true });
 export const renderRouter = Router();
 
 projectRenderRouter.use(requireAuth);
 renderRouter.use(requireAuth);
+
+let cancelPublisher: Redis | null = null;
+function getCancelPublisher(): Redis {
+  if (!cancelPublisher) {
+    cancelPublisher = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+  }
+  return cancelPublisher;
+}
 
 function paramId(req: { params: Record<string, string | undefined> }, key = 'id'): string {
   return req.params[key] ?? '';
@@ -56,18 +73,20 @@ projectRenderRouter.post('/', async (req, res, next) => {
       throw new AppError(400, 'NO_SEQUENCE', 'Project has no active sequence to render');
     }
 
-    const clipCount = await ClipModel.countDocuments({
-      projectId: project._id,
-      sequenceId: project.activeSequenceId,
-      enabled: { $ne: false },
-    });
-    if (clipCount === 0) {
+    // Load committed immutable timeline revision & authorize all referenced assets
+    const sequenceSnapshot = await loadCommittedSequenceState(project);
+    const enabledClips = sequenceSnapshot.clips.filter((c) => c.enabled !== false);
+    if (enabledClips.length === 0) {
       throw new AppError(400, 'EMPTY_TIMELINE', 'Cannot render an empty timeline. Add at least one clip first.');
     }
 
+    const authorizedAssets = await authorizeTimelineAssets(sequenceSnapshot, req.auth!.userId);
+    const referencedAssetIds = Array.from(authorizedAssets.keys());
+
+    // Capture immutable snapshot inside RenderJob so live edits never affect this export
     const renderJob = await RenderJobModel.create({
       projectId: project._id,
-      sequenceId: project.activeSequenceId,
+      sequenceId: sequenceSnapshot.id,
       userId: req.auth!.userId,
       status: 'queued',
       progress: 0,
@@ -77,6 +96,13 @@ projectRenderRouter.post('/', async (req, res, next) => {
         resolution: input.resolution,
         frameRate: input.frameRate,
       },
+      timelineRevision: project.revision,
+      timelineSnapshot: {
+        sequence: sequenceSnapshot,
+        assets: Array.from(authorizedAssets.values()),
+        capturedAt: new Date().toISOString(),
+      },
+      referencedAssetIds,
       outputKey: null,
       error: null,
       bullJobId: null,
@@ -86,7 +112,7 @@ projectRenderRouter.post('/', async (req, res, next) => {
       const bullJobId = await enqueueVideoRender({
         jobId: renderJob._id.toString(),
         projectId: project._id.toString(),
-        sequenceId: project.activeSequenceId,
+        sequenceId: sequenceSnapshot.id,
         ownerId: req.auth!.userId,
         settings: renderJob.settings,
       });
@@ -196,19 +222,28 @@ renderRouter.post('/:jobId/cancel', async (req, res, next) => {
     if (!mongoose.isValidObjectId(jobId)) {
       throw new AppError(400, 'INVALID_ID', 'Invalid render job identifier');
     }
-    const job = await RenderJobModel.findOne({ _id: jobId, userId: req.auth!.userId });
+
+    // Conditional state transition so completed/failed jobs cannot be overwritten
+    const job = await RenderJobModel.findOneAndUpdate(
+      {
+        _id: jobId,
+        userId: req.auth!.userId,
+        status: { $in: ['queued', 'processing'] },
+      },
+      { $set: { status: 'cancelled', error: 'Cancelled by user' } },
+      { new: true },
+    );
+
     if (!job) {
-      throw new AppError(404, 'RENDER_JOB_NOT_FOUND', 'Render job not found');
-    }
-    if (job.status === 'completed' || job.status === 'cancelled' || job.status === 'failed') {
-      res.json({ success: true, data: await toRenderJobDTO(job) });
+      const existing = await RenderJobModel.findOne({ _id: jobId, userId: req.auth!.userId });
+      if (!existing) {
+        throw new AppError(404, 'RENDER_JOB_NOT_FOUND', 'Render job not found');
+      }
+      res.json({ success: true, data: await toRenderJobDTO(existing) });
       return;
     }
 
-    job.status = 'cancelled';
-    job.error = 'Cancelled by user';
-    await job.save();
-
+    // Remove queued BullMQ job if still waiting
     if (job.bullJobId) {
       const queue = getVideoRenderingQueue();
       const bullJob = await queue.getJob(job.bullJobId).catch(() => null);
@@ -216,6 +251,17 @@ renderRouter.post('/:jobId/cancel', async (req, res, next) => {
         await bullJob.remove().catch(() => undefined);
       }
     }
+
+    // Broadcast active cancellation signal to workers running FFmpeg
+    const signal: RenderCancelSignalPayload = {
+      jobId: job._id.toString(),
+      projectId: job.projectId.toString(),
+      ownerId: req.auth!.userId,
+      timestamp: new Date().toISOString(),
+    };
+    await getCancelPublisher()
+      .publish(REDIS_RENDER_CANCEL_CHANNEL, JSON.stringify(signal))
+      .catch(() => undefined);
 
     emitRenderEvent({
       event: 'job:failed',
